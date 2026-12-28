@@ -29,16 +29,25 @@
             <p id="instruktion" aria-live="polite"></p>
         </div>
 
-        <div id="resultat" aria-live="polite" hidden>
-            <strong id="poang"></strong>
-            <span id="detalj"></span>
+        <div id="resultat" hidden>
+            <p id="status" aria-live="polite"></p>
+            <div id="runda">
+                <button class="pil"></button>
+                <button class="pil"></button>
+                <button class="pil"></button>
+                <strong id="summa" aria-label="Rundans poäng"></strong>
+            </div>
+            <p id="forra"></p>
         </div>
 
         <div class="knappar">
             <button id="klar" class="viktig">Klar</button>
+            <button id="nyrunda">Ny runda</button>
+            <button id="tabort">Ta bort pilen</button>
             <button id="omkalibrera">Kalibrera</button>
             <button id="borjaom">Börja om</button>
             <button id="spara">Spara testbild</button>
+            <button id="dela" hidden></button>
         </div>
 
         <div class="installningar">

@@ -7,6 +7,7 @@ import { traff } from "./poang.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
 import { kalibreringspunkter, ritaTavla } from "./tavla.js";
 import { Kamera } from "./kamera.js";
+import { Pilvakt } from "./pilvakt.js";
 
 const $ = id => document.getElementById(id);
 const video = $("video");
@@ -18,7 +19,11 @@ const kamera = new Kamera(video);
 
 let lage = "kalibrera";      // "kalibrera" eller "poang"
 let punkter = [];            // kalibreringspunkterna i bilden, högst fyra
-let tryck = null;            // senaste trycket i poängläget
+let pilar = [];              // rundans pilar i mm på tavlan, högst tre
+let vald = null;             // pilen som användaren rättar
+let forra = [];              // förra rundans pilar
+let status = "";
+let vakt = null;             // letar efter pilar (se pilvakt.js)
 let inlast = false;          // kommer kalibreringen från en tidigare gång?
 let bildTillTavla = null;    // homografi: pixlar -> mm
 let tavlaTillBild = null;    // homografi: mm -> pixlar
@@ -40,7 +45,9 @@ function lasKalibrering() {
     punkter = JSON.parse(localStorage.getItem(kamera.nyckel)) ?? [];
     inlast = punkter.length === 4;
     lage = "kalibrera";
-    tryck = null;
+    vakt = null;
+    pilar = [];
+    vald = null;
     drag = null;
     lupp.hidden = true;
     raknaOmHomografi();
@@ -74,23 +81,28 @@ function uppdatera() {
     $("kalibrering").hidden = !kalibrerar;
     $("klar").hidden = !kalibrerar;
     $("borjaom").hidden = !kalibrerar;
-    $("omkalibrera").hidden = kalibrerar;
+    $("omkalibrera").hidden = kalibrerar || vald !== null;
+    $("nyrunda").hidden = kalibrerar || vald !== null;
+    $("tabort").hidden = kalibrerar || vald === null;
     $("resultat").hidden = kalibrerar;
     $("klar").disabled = !bildTillTavla;
     $("borjaom").disabled = punkter.length === 0;
     $("instruktion").textContent = instruktion();
 
-    if (tryck) {
-        const mm = transformera(bildTillTavla, tryck);
-        const resultat = traff(mm.x, mm.y);
-        $("poang").textContent = resultat.poang;
-        $("detalj").textContent =
-            `${resultat.namn} · ${Math.hypot(mm.x, mm.y).toFixed(0)} mm från mitten`;
-    } else {
-        $("poang").textContent = "–";
-        $("detalj").textContent = "Tryck på tavlan";
-    }
+    $("status").textContent = vald === null ? status : "Tryck där spetsen sitter, eller ta bort pilen.";
+    document.querySelectorAll(".pil").forEach((knapp, i) => {
+        const pil = pilar[i];
+        knapp.textContent = pil ? traff(pil.x, pil.y).namn : "–";
+        knapp.disabled = !pil;
+        knapp.classList.toggle("vald", pil !== undefined && pil === vald);
+    });
+    $("summa").textContent = summa(pilar);
+    $("forra").textContent = forra.length
+        ? `Förra rundan: ${namn(forra).join(" · ")} = ${summa(forra)}` : "";
 }
+
+const namn = lista => lista.map(p => traff(p.x, p.y).namn);
+const summa = lista => lista.reduce((s, p) => s + traff(p.x, p.y).poang, 0);
 
 function instruktion() {
     if (punkter.length < 4) {
@@ -119,7 +131,9 @@ function ritaOverlagg() {
     if (lage === "kalibrera") {
         for (const p of punkter) ritaSikte(ctx, p, "#ffd60a", px);
     }
-    if (tryck) ritaSikte(ctx, tryck, "#ff4fd8", px);
+    for (const pil of pilar) {
+        ritaSikte(ctx, transformera(tavlaTillBild, pil), pil === vald ? "#fff" : "#ff4fd8", px);
+    }
 }
 
 // En ring med tom mitt, så att man ser vad som finns under.
@@ -185,15 +199,30 @@ overlagg.addEventListener("pointerdown", h => {
     const p = skarmTillBild(h);
     if (p.x < 0 || p.y < 0 || p.x > video.videoWidth || p.y > video.videoHeight) return;
 
+    // Nära en befintlig punkt: ta tag i den. Annars: sätt nästa.
+    const avstand = q => Math.hypot(q.x - p.x, q.y - p.y);
+    const nara = lista => {
+        const bast = [...lista].sort((a, b) => avstand(a) - avstand(b))[0];
+        return bast && avstand(bast) * bildlage().skala < 36 ? bast : null;
+    };
+
     let punkt;
     if (lage === "poang") {
-        punkt = tryck = p;
+        const satta = pilar.map(pil => ({ ...transformera(tavlaTillBild, pil), pil }));
+        if (vald) {
+            punkt = { ...p, pil: vald };
+        } else if ((punkt = nara(satta))) {
+            vald = punkt.pil;
+        } else if (pilar.length < 3) {
+            vald = {};
+            punkt = { ...p, pil: vald };
+            pilar.push(vald);
+        } else {
+            return;
+        }
     } else {
-        // Nära en befintlig punkt: ta tag i den. Annars: sätt nästa.
-        const avstand = q => Math.hypot(q.x - p.x, q.y - p.y);
-        const narmast = [...punkter].sort((a, b) => avstand(a) - avstand(b))[0];
-        if (narmast && avstand(narmast) * bildlage().skala < 36) {
-            punkt = narmast;
+        if ((punkt = nara(punkter))) {
+            // Punkten flyttas i stället för att en ny sätts.
         } else if (punkter.length < 4) {
             punkt = p;
             punkter.push(punkt);
@@ -220,8 +249,10 @@ for (const typ of ["pointerup", "pointercancel"]) {
     overlagg.addEventListener(typ, h => {
         if (h.pointerId !== drag?.id) return;
         drag = null;
+        vald = null;
         lupp.hidden = true;
         if (lage === "kalibrera") sparaKalibrering();
+        uppdatera();
     });
 }
 
@@ -229,6 +260,8 @@ function punktFlyttad() {
     if (lage === "kalibrera") {
         inlast = false;
         raknaOmHomografi();
+    } else {
+        Object.assign(drag.punkt.pil, transformera(bildTillTavla, drag.punkt));
     }
     uppdatera();
     ritaLupp(drag.punkt);
@@ -236,13 +269,96 @@ function punktFlyttad() {
 
 // --- Knapparna ---
 
-$("klar").addEventListener("click", () => { lage = "poang"; uppdatera(); });
-$("omkalibrera").addEventListener("click", () => { lage = "kalibrera"; tryck = null; uppdatera(); });
+$("klar").addEventListener("click", () => {
+    lage = "poang";
+    vakt = new Pilvakt(tavlaTillBild, hamtaBild(1));
+    status = "Vänta, läser in den tomma tavlan …";
+    uppdatera();
+});
+$("omkalibrera").addEventListener("click", () => {
+    lage = "kalibrera";
+    vakt = null;
+    pilar = [];
+    uppdatera();
+});
+$("nyrunda").addEventListener("click", () => {
+    nyRunda();
+    vakt.borjaOm();
+    status = "Vänta, läser in den tomma tavlan …";
+    uppdatera();
+});
+$("tabort").addEventListener("click", () => {
+    pilar = pilar.filter(p => p !== vald);
+    vald = null;
+    uppdatera();
+});
+document.querySelectorAll(".pil").forEach((knapp, i) => knapp.addEventListener("click", () => {
+    vald = vald === pilar[i] ? null : pilar[i];
+    uppdatera();
+}));
 $("borjaom").addEventListener("click", () => {
     punkter = [];
     raknaOmHomografi();
     uppdatera();
 });
+
+// --- Pildetekteringen ---
+
+// Läser av kamerabilden, eventuellt förminskad. Samma canvas används om och om igen.
+const dukar = {};
+function hamtaBild(forminskning) {
+    const b = Math.round(video.videoWidth / forminskning), h = Math.round(video.videoHeight / forminskning);
+    const ctx = dukar[forminskning] ??= document.createElement("canvas")
+        .getContext("2d", { willReadFrequently: true });
+    if (ctx.canvas.width !== b || ctx.canvas.height !== h) Object.assign(ctx.canvas, { width: b, height: h });
+    ctx.drawImage(video, 0, 0, b, h);
+    return ctx.getImageData(0, 0, b, h);
+}
+
+// Tittar på tavlan ungefär åtta gånger i sekunden.
+function titta() {
+    setTimeout(titta, 120);
+    if (!vakt || drag || video.paused || !video.videoWidth) return;
+    const start = performance.now();
+    const svar = vakt.steg(hamtaBild(4), () => hamtaBild(1), start);
+    if (svar) hantera(svar, (svar.tid ?? 0) + performance.now() - start);
+}
+titta();
+
+function hantera(svar, ms) {
+    const nya = svar.pilar?.slice(0, 3 - pilar.length) ?? [];
+    if (svar.typ === "pilar") {
+        pilar.push(...nya.map(({ x, y }) => ({ x, y })));
+        status = nya.length
+            ? `${namn(nya).join(" och ")} på ${(ms / 1000).toFixed(1).replace(".", ",")} s`
+            : "Fler än tre pilar? Dra ut dem för att börja nästa runda.";
+    }
+    if (svar.typ === "tomt") nyRunda();
+
+    status = {
+        redo: "Redo. Kasta!",
+        tomt: "Ny runda. Kasta!",
+        drarUt: "Pilarna dras ut …",
+        skymd: "Något är i vägen för tavlan.",
+        tappad: "Ser inte tavlan. Kalibrera om ifall mobilen har flyttats.",
+        oklart: "Något ändrades. Tryck på spetsen om det var en pil.",
+    }[svar.typ] ?? status;
+
+    // Mobilen kan ha rört sig lite. Flytta linjer och punkter lika mycket.
+    if (svar.typ !== "rorelse" && svar.typ !== "tappad") {
+        punkter = kalibreringspunkter.map(p => transformera(vakt.H, p));
+        raknaOmHomografi();
+    }
+    if (svar.typ !== "rorelse") uppdatera();
+}
+
+function nyRunda() {
+    if (pilar.length) forra = pilar;
+    pilar = [];
+    vald = null;
+}
+
+// --- Testbilder ---
 
 // Sparar kamerabilden utan linjer. PNG eftersom JPEG lägger till små fel som
 // skulle störa när vi senare jämför bilder före och efter ett kast.
@@ -257,18 +373,51 @@ $("spara").addEventListener("click", () => {
     const kal = bildTillTavla
         ? "_kal_" + punkter.map(p => `${Math.round(p.x)}-${Math.round(p.y)}`).join("_")
         : "";
+    const traffar = pilar.length ? "_pilar_" + namn(pilar).join("-") : "";
 
     bild.toBlob(blob => {
         if (!blob) return visaMeddelande("Bilden kunde inte sparas. Försök igen.");
-        const lank = document.createElement("a");
-        lank.href = URL.createObjectURL(blob);
-        lank.download = `dart_${tid}${kal}.png`;
-        lank.click();
-        setTimeout(() => URL.revokeObjectURL(lank.href), 60_000);
-        visaMeddelande("Testbilden laddas ner.");
+        testbilder.push(new File([blob], `dart_${tid}${kal}${traffar}.png`, { type: "image/png" }));
+        visaTestbilder();
+        visaMeddelande(`Bild ${testbilder.length} sparad i appen. Dela bilderna innan du stänger sidan.`);
     }, "image/png");
 });
 
+// Bilderna samlas här tills de delas. De försvinner om sidan stängs eller laddas om.
+let testbilder = [];
+
+function visaTestbilder() {
+    $("dela").hidden = testbilder.length === 0;
+    $("dela").textContent = `Dela testbilder (${testbilder.length})`;
+}
+
+// Öppnar mobilens delningsmeny. Webbläsare som inte kan dela filer laddar ner dem.
+$("dela").addEventListener("click", async () => {
+    const filer = testbilder;
+    if (navigator.canShare?.({ files: filer })) {
+        try {
+            await navigator.share({ files: filer });
+        } catch (fel) {
+            // AbortError betyder att användaren stängde menyn. Bilderna finns kvar.
+            if (fel.name !== "AbortError") visaMeddelande(`Kunde inte dela bilderna (${fel.name}).`);
+            return;
+        } finally {
+            video.play().catch(console.error);    // menyn kan ha pausat videon
+        }
+    } else {
+        filer.forEach(laddaNer);
+    }
+    testbilder = testbilder.filter(b => !filer.includes(b));
+    visaTestbilder();
+});
+
+function laddaNer(fil) {
+    const lank = document.createElement("a");
+    lank.href = URL.createObjectURL(fil);
+    lank.download = fil.name;
+    lank.click();
+    setTimeout(() => URL.revokeObjectURL(lank.href), 60_000);
+}
 let meddelandetimer;
 function visaMeddelande(text) {
     $("meddelande").textContent = text;
