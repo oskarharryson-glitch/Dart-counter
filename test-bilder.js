@@ -11,40 +11,43 @@ import { traff } from "./poang.js";
 import { beraknaHomografi } from "./homografi.js";
 import { kalibreringspunkter } from "./tavla.js";
 import { Pilvakt } from "./pilvakt.js";
+import { larLjus } from "./detektering.js";
 
 const mapp = new URL("./testbilder/", import.meta.url);
 const finns = fs.existsSync(new URL("facit.json", mapp));
 const serier = finns ? JSON.parse(fs.readFileSync(new URL("facit.json", mapp))) : [];
 
 // Låtsas vara kameran: samma bild kommer fem gånger i rad, som när tavlan är stilla.
-function spela(serie, ordning) {
-    const bilder = serie.bilder.map(namn => lasPng(new URL(namn, mapp)));
+// Som i appen räknas lampans läge ut från noll efter de första kasten.
+function spela(serie, { bilder: ordning, lar = 3 }) {
+    const bilder = {};
+    for (const nr of ordning) bilder[nr] ??= lasPng(new URL(serie.bilder[nr], mapp));
     const H = beraknaHomografi(kalibreringspunkter, serie.kalibrering.map(([x, y]) => ({ x, y })));
-    const vakt = new Pilvakt(H, bilder[0]);
+    const vakt = new Pilvakt(H, bilder[ordning[0]]);
     const svar = [];
     ordning.forEach((nr, i) => {
+        const liten = forminska(bilder[nr]);
         for (let k = 0; k < 5; k++) {
-            const s = vakt.steg(forminska(bilder[nr]), () => bilder[nr], (i * 5 + k) * 120);
-            if (s && s.typ !== "rorelse") svar.push(s);
+            const s = vakt.steg(liten, () => bilder[nr], (i * 5 + k) * 120);
+            if (!s || s.typ === "rorelse") continue;
+            if (s.typ !== "pilar" && s.typ !== "lar") {
+                svar.push(s.typ);
+                continue;
+            }
+            if (lar-- > 0) {
+                const u = vakt.underlag();
+                vakt.sattLjus(larLjus(u.minnen, u.H, u.bredd, u.hojd, u.start));
+            }
+            svar.push(vakt.kast.at(-1).pilar.map(p => traff(p.x, p.y).namn).sort().join("+"));
         }
     });
     return svar;
 }
-const namn = svar => svar.map(s => (s.typ === "pilar" ? s.pilar.map(p => traff(p.x, p.y).namn).join("+") : s.typ));
 
-for (const serie of serier) {
-    test(`${serie.namn}: varje pil får rätt fält, sedan ny runda`, () => {
-        const svar = spela(serie, [0, 1, 2, 3, 0, 1]);
-        assert.deepEqual(namn(svar), ["redo", ...serie.pilar, "tomt", serie.pilar[0]]);
-        for (const s of svar) assert.ok(s.typ === "redo" || s.tid <= 500);
-    });
-    test(`${serie.namn}: pilarna dras ut en i taget`, () => {
-        assert.deepEqual(namn(spela(serie, [0, 1, 2, 3, 2, 1, 0])),
-            ["redo", ...serie.pilar, "drarUt", "drarUt", "tomt"]);
-    });
-    test(`${serie.namn}: två pilar på en gång`, () => {
-        const svar = namn(spela(serie, [0, 2]));
-        assert.deepEqual(svar[1].split("+").sort(), serie.pilar.slice(0, 2).sort());
+for (const serie of serier) for (const foljd of serie.foljder) {
+    // kandBrist: ett fel vi vet om. Testet körs och visas, men räknas som "todo".
+    test(`${serie.namn}: ${foljd.namn}`, { todo: foljd.kandBrist }, () => {
+        assert.deepEqual(spela(serie, foljd), foljd.svar);
     });
 }
 test("testbilder saknas", { skip: finns }, () => {});

@@ -9,9 +9,23 @@ rättning för hand och testbilder. Senare: 501, ljud och poängtavla på annan 
 
 1. Ställ upp mobilen, starta kameran och kalibrera med **tom tavla**. Tryck på **Klar**.
 2. Vänta på "Redo. Kasta!". Poängen visas när pilen sitter och bilden är stilla.
+   Efter allra första pilen räknar appen ut var lampan sitter. Det tar några sekunder, så
+   vänta på poängen innan du kastar nästa. Läget sparas och blir säkrare under de första kasten.
 3. Fel poäng? Tryck på pilens ruta och sedan där spetsen sitter, eller ta bort pilen.
    Missades en pil trycker du direkt på spetsen i bilden.
+   Ett **?** efter poängen betyder att spetsen är skymd eller svår att se. Kontrollera den.
 4. Dra ut pilarna. När tavlan är tom börjar nästa runda. Annars finns **Ny runda**.
+
+## Så hittas spetsen
+
+Pilen och dess skugga möts alltid i spetsen. Skuggan är pilen "sedd" från lampan, så lampan
+fungerar som en andra kamera. Appen provar tusentals tänkta pilar, räknar ut var varje pil och
+dess skugga borde synas, och väljer den som stämmer bäst med det som har ändrats. Därför kan
+den hitta en spets som är gömd bakom en annan pils fjäder.
+
+Bäst fungerar det med **en** stark lampa som ger tydliga skuggor åt sidan från pilen, eller
+med en ljusring runt tavlan som inte ger några skuggor alls. Flera lampor ger flera skuggor,
+och det klarar appen inte än. Flyttar du lampan lär sig appen det nya läget efter några kast.
 
 ## Lägg ut på GitHub Pages
 
@@ -45,6 +59,7 @@ När du laddar upp en ny version kan mobilen visa den gamla i upp till ungefär 
 | `tavla.js` | Kalibreringspunkterna och tavlans linjer. |
 | `kamera.js` | Startar, byter och zoomar kameran. |
 | `detektering.js` | Bildbehandlingen: rätar upp bilden, jämför före och efter, hittar spetsen. |
+| `ljus.js` | Räknar ut var lampan sitter, i en egen tråd så att sidan inte fryser. |
 | `pilvakt.js` | Avgör när något har hänt: ny pil, pilar som dras ut eller något i vägen. |
 | `app.js` | Kopplar ihop allt med skärmen, knapparna och fingret. |
 | `test.js` | Testar matematiken. Kör `node --test`. |

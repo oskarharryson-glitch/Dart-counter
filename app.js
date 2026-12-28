@@ -24,6 +24,7 @@ let vald = null;             // pilen som användaren rättar
 let forra = [];              // förra rundans pilar
 let status = "";
 let vakt = null;             // letar efter pilar (se pilvakt.js)
+let larare = null;           // tråden som räknar ut var lampan sitter (se ljus.js)
 let inlast = false;          // kommer kalibreringen från en tidigare gång?
 let bildTillTavla = null;    // homografi: pixlar -> mm
 let tavlaTillBild = null;    // homografi: mm -> pixlar
@@ -34,6 +35,9 @@ function raknaOmHomografi() {
     bildTillTavla = giltig ? beraknaHomografi(punkter, kalibreringspunkter) : null;
     tavlaTillBild = giltig ? beraknaHomografi(kalibreringspunkter, punkter) : null;
 }
+
+// Lampan sitter still i förhållande till tavlan. Därför sparas den till nästa gång.
+const ljusnyckel = () => kamera.nyckel + " ljus";
 
 function sparaKalibrering() {
     if (bildTillTavla) localStorage.setItem(kamera.nyckel, JSON.stringify(punkter));
@@ -92,7 +96,7 @@ function uppdatera() {
     $("status").textContent = vald === null ? status : "Tryck där spetsen sitter, eller ta bort pilen.";
     document.querySelectorAll(".pil").forEach((knapp, i) => {
         const pil = pilar[i];
-        knapp.textContent = pil ? traff(pil.x, pil.y).namn : "–";
+        knapp.textContent = pil ? traff(pil.x, pil.y).namn + (osaker(pil) ? " ?" : "") : "–";
         knapp.disabled = !pil;
         knapp.classList.toggle("vald", pil !== undefined && pil === vald);
     });
@@ -102,6 +106,8 @@ function uppdatera() {
 }
 
 const namn = lista => lista.map(p => traff(p.x, p.y).namn);
+// Skymd spets eller dålig passning: användaren bör titta själv.
+const osaker = pil => !pil.rattad && (pil.skymd || pil.sakerhet < 0.6);
 const summa = lista => lista.reduce((s, p) => s + traff(p.x, p.y).poang, 0);
 
 function instruktion() {
@@ -261,7 +267,7 @@ function punktFlyttad() {
         inlast = false;
         raknaOmHomografi();
     } else {
-        Object.assign(drag.punkt.pil, transformera(bildTillTavla, drag.punkt));
+        Object.assign(drag.punkt.pil, transformera(bildTillTavla, drag.punkt), { rattad: true });
     }
     uppdatera();
     ritaLupp(drag.punkt);
@@ -271,7 +277,7 @@ function punktFlyttad() {
 
 $("klar").addEventListener("click", () => {
     lage = "poang";
-    vakt = new Pilvakt(tavlaTillBild, hamtaBild(1));
+    vakt = new Pilvakt(tavlaTillBild, hamtaBild(1), JSON.parse(localStorage.getItem(ljusnyckel())));
     status = "Vänta, läser in den tomma tavlan …";
     uppdatera();
 });
@@ -326,17 +332,23 @@ function titta() {
 titta();
 
 function hantera(svar, ms) {
-    const nya = svar.pilar?.slice(0, 3 - pilar.length) ?? [];
+    // ms = 0: pilen satt där redan när lampan hittades. Har användaren hunnit trycka på
+    // spetsen själv ska samma pil inte räknas två gånger.
+    const satt = p => !ms && pilar.some(q => q.rattad && Math.hypot(q.x - p.x, q.y - p.y) < 15);
+    const nya = (svar.pilar ?? []).filter(p => !satt(p)).slice(0, 3 - pilar.length);
     if (svar.typ === "pilar") {
-        pilar.push(...nya.map(({ x, y }) => ({ x, y })));
-        status = nya.length
-            ? `${namn(nya).join(" och ")} på ${(ms / 1000).toFixed(1).replace(".", ",")} s`
+        pilar.push(...nya);
+        const tid = ms ? ` på ${(ms / 1000).toFixed(1).replace(".", ",")} s` : "";
+        status = !svar.pilar.length || svar.pilar.every(satt) ? "" : nya.length
+            ? namn(nya).join(" och ") + tid + (nya.some(osaker) ? ". Osäker, kontrollera." : "")
             : "Fler än tre pilar? Dra ut dem för att börja nästa runda.";
     }
     if (svar.typ === "tomt") nyRunda();
+    if (svar.typ === "pilar" || svar.typ === "lar") larKannaLjuset();
 
     status = {
         redo: "Redo. Kasta!",
+        lar: "Första pilen: räknar ut var lampan sitter …",
         tomt: "Ny runda. Kasta!",
         drarUt: "Pilarna dras ut …",
         skymd: "Något är i vägen för tavlan.",
@@ -350,6 +362,40 @@ function hantera(svar, ms) {
         raknaOmHomografi();
     }
     if (svar.typ !== "rorelse") uppdatera();
+}
+
+// Låter tråden räkna på de senaste kasten. Bara de första kasten efter kalibreringen
+// behövs. Kommer fler medan den räknar tas de med nästa gång.
+function larKannaLjuset() {
+    if (larare || vakt.fardiglart) return;
+    const minaKast = vakt, antal = vakt.minnen.length, nyckel = ljusnyckel();
+    const klar = () => { larare.terminate(); larare = null; };
+    larare = new Worker("ljus.js", { type: "module" });
+    larare.onmessage = ({ data }) => {
+        klar();
+        if (vakt !== minaKast) {                            // kalibrerades om under tiden
+            if (vakt?.minnen.length) larKannaLjuset();
+            return;
+        }
+        const fore = namn(pilar).join(" · ");
+        const svar = vakt.sattLjus(data);
+        vakt.fardiglart = antal >= 5;
+        if (svar?.typ !== "oklart") localStorage.setItem(nyckel, JSON.stringify(data));
+        if (svar) {
+            hantera(svar, 0);
+        } else if (namn(pilar).join(" · ") !== fore) {
+            status = `Hittade lampan bättre och rättade ${fore} till ${namn(pilar).join(" · ")}`;
+        }
+        if (vakt.minnen.length > antal) larKannaLjuset();
+        uppdatera();
+    };
+    larare.onerror = fel => {
+        console.error(fel);
+        klar();
+        status = "Kunde inte räkna ut var lampan sitter. Tryck där spetsen sitter.";
+        uppdatera();
+    };
+    larare.postMessage(vakt.underlag());
 }
 
 function nyRunda() {

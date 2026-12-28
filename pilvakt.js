@@ -2,18 +2,24 @@
 // sedan om det kom en ny pil eller om pilarna drogs ut.
 
 import { beraknaHomografi, transformera } from "./homografi.js";
-import { andradYta, foljTavlan, hittaPilar, jamfor, kamerafot, rataUpp } from "./detektering.js";
+import { andradYta, foljTavlan, hittaPilar, jamfor, kameralage, rataUpp } from "./detektering.js";
 
 const STILLA = 3;           // så många lika bilder i rad innan vi analyserar
-const LITEN_YTA = 250;      // mindre ändring än så är brus (en pil ger flera tusen pixlar)
+const LITEN_YTA = 1000;     // mindre ändring än så är brus (en pil ger flera tusen pixlar)
+const TOM_YTA = 2500;       // så lite får skilja från den tomma tavlan när pilarna är borta
+const ANTAL_MINNEN = 5;     // så många kast används för att hitta lampan
+const SAMST = 0.4;          // sämre än så litar vi inte på det uträknade ljuset
 const STOR_YTA = 60000;     // större än så är en hand, en person eller tänt ljus
 
 export class Pilvakt {
     // bild är kamerabilden när kalibreringen godkändes. Tavlan ska vara tom.
-    constructor(H, bild) {
+    // ljus = { lampa, fokus } från förra gången, eller null (se larLjus i detektering.js).
+    constructor(H, bild, ljus = null) {
         this.H = H;                     // följer med när mobilen rör sig lite
         this.bildbredd = bild.width;
-        this.fot = kamerafot(H, bild.width, bild.height);
+        this.bildhojd = bild.height;
+        this.ljus = ljus;
+        this.minnen = [];               // de senaste kasten, att lära sig ljuset av
         this.bas = rataUpp(bild, H);    // används för att följa tavlans rörelser
         this.forra = null;              // förra lilla bilden
         this.rorelseTid = 0;
@@ -23,6 +29,8 @@ export class Pilvakt {
     // Nästa stilla bild räknas som tom tavla.
     borjaOm() {
         this.tom = null;                // tavlan utan pilar
+        this.kast = [];                 // rundans kast: { karta, antal, pilar }
+        this.kartaPilar = null;         // det som pilarna på tavlan har ändrat
         this.senast = null;             // tavlan som den såg ut vid förra analysen
         this.ytaPilar = 0;              // så mycket skiljer sig från den tomma tavlan
         this.stilla = 0;
@@ -87,7 +95,7 @@ export class Pilvakt {
             return { typ: "redo" };
         }
 
-        const karta = jamfor(this.senast, nu);
+        const karta = jamfor(this.senast, nu, this.kartaPilar);
         const yta = andradYta(karta);
         if (yta > STOR_YTA) {
             this.behover = true;
@@ -101,27 +109,77 @@ export class Pilvakt {
         }
 
         // Är tavlan mer lik den tomma än förut? Då har någon dragit ut en pil.
-        const ytaPilar = andradYta(jamfor(this.tom, nu));
+        const kartaPilar = jamfor(this.tom, nu);
+        const ytaPilar = andradYta(kartaPilar);
         const forut = this.ytaPilar;
-        if (forut > 0 && ytaPilar < Math.max(LITEN_YTA * 2, forut * 0.08)) {
+        if (forut > 0 && ytaPilar < Math.min(TOM_YTA, forut * 0.5)) {
+            this.borjaOm();
+            this.behover = false;
             this.tom = this.senast = nu;                // nya hål i tavlan räknas in
-            this.ytaPilar = 0;
             return { typ: "tomt" };
         }
         if (ytaPilar < forut * 0.85) {
             this.senast = nu;
             this.ytaPilar = ytaPilar;
+            this.kartaPilar = kartaPilar;
             return { typ: "drarUt" };
         }
 
-        const pilar = hittaPilar(karta, this.fot, 3);
-        if (!pilar.length && ++this.oklart < 4) {
+        const kast = { karta, antal: 1, pilar: this.ljus ? this.hitta(karta, 3) : [] };
+        if (this.ljus && !kast.pilar.length && ++this.oklart < 4) {
             this.behover = true;                        // kanske en hand: titta igen
             return null;
         }
         this.senast = nu;
         this.ytaPilar = ytaPilar;
+        this.kartaPilar = kartaPilar;
         this.oklart = 0;
-        return pilar.length ? { typ: "pilar", pilar } : { typ: "oklart" };
+        if (this.ljus && !kast.pilar.length) return { typ: "oklart" };
+
+        kast.antal = kast.pilar.length || 1;
+        this.kast.push(kast);
+        this.minnen = [...this.minnen, kast].slice(-ANTAL_MINNEN);
+        return this.ljus ? { typ: "pilar", pilar: kast.pilar } : { typ: "lar" };
+    }
+
+    hitta(karta, max) {
+        const kamera = kameralage(this.H, this.bildbredd, this.bildhojd, this.ljus.fokus);
+        return hittaPilar(karta, kamera, this.ljus.lampa, max);
+    }
+
+    // Det som larLjus behöver för att räkna ut var lampan sitter.
+    underlag() {
+        return {
+            minnen: this.minnen.map(({ karta, antal }) => ({ karta, antal })),
+            H: this.H, bredd: this.bildbredd, hojd: this.bildhojd, start: this.ljus,
+        };
+    }
+
+    // Lampan är hittad. Räkna om rundans pilar. Pilar som redan har visats flyttas,
+    // och de som inte har visats än kommer tillbaka som nya.
+    sattLjus(ljus) {
+        if (ljus.sakerhet < SAMST) {                    // det var nog inte en pil
+            this.kast = this.kast.filter(k => k.pilar.length);
+            this.minnen = [];
+            return { typ: "oklart" };
+        }
+        this.ljus = ljus;
+        const nya = [];
+        for (const kast of this.kast) {
+            const pilar = this.hitta(kast.karta, kast.pilar.length || 3);
+            if (!kast.pilar.length) {
+                nya.push(...pilar);
+                kast.pilar = pilar;
+                kast.antal = pilar.length || 1;
+                continue;
+            }
+            // Para ihop varje gammal pil med den närmaste nya.
+            for (const pil of kast.pilar) {
+                pilar.sort((a, b) => Math.hypot(a.x - pil.x, a.y - pil.y) - Math.hypot(b.x - pil.x, b.y - pil.y));
+                if (pilar.length && !pil.rattad) Object.assign(pil, pilar[0]);
+                pilar.shift();
+            }
+        }
+        return nya.length ? { typ: "pilar", pilar: nya } : null;
     }
 }
