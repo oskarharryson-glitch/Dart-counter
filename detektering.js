@@ -4,14 +4,11 @@
 // Då är en pixel alltid en halv mm, oavsett var mobilen sitter.
 // Filen använder inget från webbläsaren, så den kan testas med node.
 
-import { transformera } from "./homografi.js";
-import { sektorer } from "./poang.js";
+import { VIKTER, START, STEG, SIDOR } from "./pilform.js";
 
 const HALV = 230;               // den raka bilden visar 230 mm åt varje håll från bullseye
 const PX = 2;                   // pixlar per mm
 export const N = 2 * HALV * PX; // bildens sida i pixlar
-
-const tillPixel = p => ({ x: (p.x + HALV) * PX, y: (HALV - p.y) * PX });
 
 // --- 1. Räta upp ---
 
@@ -46,146 +43,34 @@ export function rataUpp(bild, H, rutor = [{ x: N / 2, y: N / 2, r: N / 2 }]) {
     return ut;
 }
 
-// --- 2. Följa små rörelser ---
-
-// Mobilen kan röra sig några pixlar. Vi letar upp 20 små rutor från den tomma
-// tavlan i den nya bilden och ser hur de har flyttat sig. Rutor som döljs av en
-// pil hamnar fel, men de sorteras bort.
-//
-// Ger { H, flytt } med rättad homografi, eller null om tavlan inte går att följa.
-export function foljTavlan(tom, bild, H) {
-    // Trådkorsningar i dubbel- och trippelringen: tydliga i både x- och y-led.
-    const korsningar = sektorer.map((_, i) => {
-        const v = (9 + i * 18) * Math.PI / 180, r = i % 2 ? 103 : 166;
-        return { x: r * Math.sin(v), y: r * Math.cos(v) };
-    });
-
-    let flytt = 0;
-    for (const sok of [14, 4]) {                                 // så långt letar vi, i pixlar
-        const nu = rataUpp(bild, H, korsningar.map(k => {
-            const p = tillPixel(k);
-            return { x: Math.round(p.x), y: Math.round(p.y), r: 22 + sok + 5 };
-        }));
-        const par = [];
-        for (const fran of korsningar) {
-            const d = hittaRuta(tom, nu, tillPixel(fran), sok);
-            if (d) par.push({ fran, dx: d.x / PX, dy: -d.y / PX });
-        }
-        const A = passaRorelse(par);
-        if (!A) return null;
-
-        // Lägg ihop rörelsen med homografin: först A, sedan H.
-        const [a, b, c, d, e, f, g, h] = H, n = g * A[2] + h * A[5] + 1;
-        H = [
-            a * A[0] + b * A[3], a * A[1] + b * A[4], a * A[2] + b * A[5] + c,
-            d * A[0] + e * A[3], d * A[1] + e * A[4], d * A[2] + e * A[5] + f,
-            g * A[0] + h * A[3], g * A[1] + h * A[4],
-        ].map(t => t / n);
-        flytt += Math.hypot(A[2], A[5]);
-    }
-    return { H, flytt };
-}
-
-const gron = (bild, x, y) => bild[(y * N + x) * 3 + 1];   // grönt räcker som gråskala här
-
-// Hur långt har rutan runt p flyttat sig? Prövar alla lägen och tar det mest lika.
-function hittaRuta(fran, till, p, sok) {
-    const R = 22, px = Math.round(p.x), py = Math.round(p.y);
-    const kostnad = (dx, dy, steg = 2) => {
-        // Medelskillnaden dras bort, så att ändrat ljus inte stör.
-        let summa = 0, antal = 0;
-        for (let y = -R; y <= R; y += 4) for (let x = -R; x <= R; x += 4) {
-            summa += gron(till, px + x + dx, py + y + dy) - gron(fran, px + x, py + y);
-            antal++;
-        }
-        const medel = summa / antal;
-        let fel = 0;
-        for (let y = -R; y <= R; y += steg) for (let x = -R; x <= R; x += steg) {
-            fel += Math.abs(gron(till, px + x + dx, py + y + dy) - gron(fran, px + x, py + y) - medel);
-        }
-        return fel;
-    };
-
-    // Först grovt (varannan pixel), sedan noga runt det bästa läget. Det går mycket fortare.
-    let grov = { fel: Infinity };
-    for (let dy = -sok; dy <= sok; dy += 2) for (let dx = -sok; dx <= sok; dx += 2) {
-        const fel = kostnad(dx, dy, 4);
-        if (fel < grov.fel) grov = { fel, dx, dy };
-    }
-    if (Math.abs(grov.dx) === sok || Math.abs(grov.dy) === sok) return null;
-
-    let bast = { fel: Infinity };
-    for (let dy = grov.dy - 2; dy <= grov.dy + 2; dy++) for (let dx = grov.dx - 2; dx <= grov.dx + 2; dx++) {
-        const fel = kostnad(dx, dy);
-        if (fel < bast.fel) bast = { fel, dx, dy };
-    }
-
-    // Finjustera till bråkdelar av en pixel med en parabel genom grannarna.
-    const topp = (f, m, e) => (f + e - 2 * m > 0 ? (f - e) / (2 * (f + e - 2 * m)) : 0);
-    const { dx, dy, fel } = bast;
-    return {
-        x: dx + topp(kostnad(dx - 1, dy), fel, kostnad(dx + 1, dy)),
-        y: dy + topp(kostnad(dx, dy - 1), fel, kostnad(dx, dy + 1)),
-    };
-}
-
-// Hittar den rörelse x' = a*x + b*y + c, y' = d*x + e*y + f som passar rutorna bäst.
-function passaRorelse(par) {
-    const median = l => l.sort((a, b) => a - b)[l.length >> 1];
-    if (par.length < 8) return null;
-    const mx = median(par.map(p => p.dx)), my = median(par.map(p => p.dy));
-    let kvar = par.filter(p => Math.hypot(p.dx - mx, p.dy - my) < 2.5);
-
-    let A;
-    for (const grans of [1, 0.5, 0]) {
-        if (kvar.length < 8) return null;
-        const X = minstaKvadrat(kvar.map(p => [p.fran.x, p.fran.y, 1, p.dx]));
-        const Y = minstaKvadrat(kvar.map(p => [p.fran.x, p.fran.y, 1, p.dy]));
-        A = [1 + X[0], X[1], X[2], Y[0], 1 + Y[1], Y[2]];
-        if (grans) {
-            kvar = kvar.filter(({ fran: { x, y }, dx, dy }) => Math.hypot(
-                X[0] * x + X[1] * y + X[2] - dx, Y[0] * x + Y[1] * y + Y[2] - dy) < grans);
-        }
-    }
-    return A;
-}
-
-// Löser tre okända ur många ekvationer [a, b, c, svar] så att felet blir så litet som möjligt.
-function minstaKvadrat(rader) {
-    const M = [0, 1, 2].map(i => [0, 1, 2, 3].map(j => rader.reduce((s, r) => s + r[i] * r[j], 0)));
-    for (let k = 0; k < 3; k++) for (let i = 0; i < 3; i++) {
-        if (i === k) continue;
-        const f = M[i][k] / M[k][k];
-        for (let j = k; j < 4; j++) M[i][j] -= f * M[k][j];
-    }
-    return M.map((rad, i) => rad[3] / rad[i]);
-}
-
-// --- 3. Vad har ändrats? ---
+// --- 2. Vad har ändrats? ---
 
 const RADIE = 212;      // bara själva tavlan jämförs, i mm. Väggen bakom ändrar sig med ljuset.
 const GRANS = 22;       // så mycket (av 255) måste en färg ändras för att räknas
 
 const SVART = 60;
+const OKAND = 6;
 
 const paTavlan = (x, y) => (x - N / 2) ** 2 + (y - N / 2) ** 2 <= (RADIE * PX) ** 2;
 
-// Ger en karta med 0 = oförändrat, 1 = skugga eller mörkt föremål, 2 = föremål och
-// 3 = oförändrat men svart. En skugga på svart syns knappt, så där vet vi inte säkert.
-// tidigare är kartan över pilar som redan satt där. Det de skymmer blir 4 = vet inte.
+// Ger en karta med en kod för varje pixel:
+//   0 = oförändrad, 1 = skugga eller mörkt föremål, 2 = föremål
+//   3, 4, 5 = samma sak, men där tavlan är svart (där syns en skugga sämre)
+//   6 = vet inte: utanför tavlan, eller gömt bakom en pil som redan satt där
+// tidigare är kartan över pilarna som redan satt där.
 export function jamfor(fore, efter, tidigare) {
     const ljus = ljusandring(fore, efter);
-    const karta = new Uint8Array(N * N);
+    const karta = new Uint8Array(N * N).fill(OKAND);
 
     for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
         const j = (y * N + x) * 3;
-        if (tidigare && andrad(tidigare[y * N + x])) karta[y * N + x] = 4;
-        else if (fore[j] < SVART && fore[j + 1] < SVART && fore[j + 2] < SVART) karta[y * N + x] = 3;
+        if (!paTavlan(x, y) || efter[j] + efter[j + 1] + efter[j + 2] === 0) continue;
+        const svart = fore[j] < SVART && fore[j + 1] < SVART && fore[j + 2] < SVART ? 3 : 0;
+        karta[y * N + x] = tidigare && andrad(tidigare[y * N + x]) ? OKAND : svart;
         // De flesta pixlar är nästan oförändrade. Sålla bort dem direkt.
         if (Math.abs(efter[j] - fore[j]) < GRANS * 0.6
             && Math.abs(efter[j + 1] - fore[j + 1]) < GRANS * 0.6
             && Math.abs(efter[j + 2] - fore[j + 2]) < GRANS * 0.6) continue;
-        if (!paTavlan(x, y) || efter[j] + efter[j + 1] + efter[j + 2] === 0) continue;
 
         let storst = 0, ljusare = -99, lag = 9, hog = 0;
         for (let k = 0; k < 3; k++) {
@@ -208,7 +93,7 @@ export function jamfor(fore, efter, tidigare) {
         if (storst < GRANS) continue;
 
         // En skugga gör ingenting ljusare och alla färger ungefär lika mycket mörkare.
-        karta[y * N + x] = ljusare < 10 && (hog === 0 || hog - lag < 0.2) ? 1 : 2;
+        karta[y * N + x] = svart + (ljusare < 10 && (hog === 0 || hog - lag < 0.2) ? 1 : 2);
     }
     return karta;
 }
@@ -258,7 +143,7 @@ function ljusandring(fore, efter) {
     };
 }
 
-const andrad = k => k === 1 || k === 2;
+const andrad = kod => kod % 3 > 0;
 
 // Hur många pixlar har ändrats? Ensamma pixlar är brus och räknas inte.
 export function andradYta(karta) {
@@ -274,7 +159,7 @@ export function andradYta(karta) {
     return antal;
 }
 
-// --- 4. Var sitter spetsarna? ---
+// --- 3. Var sitter spetsarna? ---
 //
 // Vi känner till pilens form. För en tänkt pil kan vi därför räkna ut vilka pixlar som
 // borde ha ändrats: dels där kameran ser pilen, dels där skuggan faller. Lampan fungerar
@@ -284,10 +169,9 @@ export function andradYta(karta) {
 // Pilen och skuggan möts alltid i spetsen. Därför går det att räkna ut var spetsen sitter
 // även när en annan pils fjäder skymmer den.
 
-// Kamerans läge i mm: x och y på tavlan, z rakt ut från den. Homografin innehåller
-// läget, om man antar att bilden är centrerad. Brännvidden (fokus, i pixlar) räknas ut om
-// den inte är känd, men det blir ganska osäkert.
-export function kameralage(H, bredd, hojd, kandFokus) {
+// Kamerans läge i mm: x och y på tavlan, z rakt ut från den. Homografin innehåller både
+// läget och brännvidden (fokus, i pixlar), om man antar att bilden är centrerad.
+export function kameralage(H, bredd, hojd) {
     const cx = bredd / 2, cy = hojd / 2;
     const [a, b, c, d, e, f, g, h] = H;
     // Kolumnerna i homografin, räknat från bildens mitt.
@@ -298,7 +182,7 @@ export function kameralage(H, bredd, hojd, kandFokus) {
     const p2 = k1[0] ** 2 + k1[1] ** 2 - k2[0] ** 2 - k2[1] ** 2, q2 = k2[2] ** 2 - k1[2] ** 2;
     const u = (p1 * q1 + p2 * q2) / (p1 * p1 + p2 * p2);        // 1 / brännvidd²
     const sida = Math.max(bredd, hojd);
-    const fokus = kandFokus ?? (u > 0 ? Math.min(1.2 * sida, Math.max(0.35 * sida, 1 / Math.sqrt(u))) : 0.65 * sida);
+    const fokus = u > 0 ? Math.min(1.2 * sida, Math.max(0.35 * sida, 1 / Math.sqrt(u))) : 0.73 * sida;
 
     const skala = k => [k[0] / fokus, k[1] / fokus, k[2]];
     const prick = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
@@ -313,162 +197,213 @@ export function kameralage(H, bredd, hojd, kandFokus) {
     };
 }
 
-// Pilens form: mm från spetsen där varje del slutar.
-const SPETS = 27, KROPP = 81, SKAFT = 134, LANGD = 153;
-
-// Provpunkter på pilen: [mm från spetsen, mm åt sidan, vikt]. Punkter med negativ vikt
-// ligger strax utanför pilen, där inget ska ha ändrats.
-const PROV = [];
-function laggProv(fran, till, steg, sidor, vikt) {
-    for (let s = fran; s < till; s += steg) for (const b of sidor(s)) PROV.push([s, b, vikt / sidor(s).length]);
-}
-laggProv(3, SPETS, 3, () => [0], 0.8);
-laggProv(SPETS + 1, KROPP, 3, () => [-2.5, 0, 2.5], 1);
-laggProv(KROPP, SKAFT, 3, () => [-1.2, 1.2], 0.8);
-laggProv(118, LANGD, 4, s => [-1, -0.5, 0, 0.5, 1].map(b => b * Math.min(15, 4.5 + (s - 118))), 0.7);
-laggProv(6, SPETS - 3, 4, () => [-5, 5], -0.35);
-laggProv(SPETS + 4, KROPP, 4, () => [-8, 8], -0.45);
-export const FULL_POANG = PROV.reduce((s, [, , v]) => s + Math.max(0, v), 0);
+// Provpunkter på och strax utanför pilen: mm från spetsen (s), mm åt sidan (w).
+// PROV är till finjusteringen, GLES är färre punkter till de första varven.
+const lagProv = (ds, sidor) => {
+    const s = [], w = [], plats = [];
+    for (let i = START + ds / 2; i < SLUT; i += ds) for (const sida of sidor) for (const v of sida ? [sida, -sida] : [0]) {
+        s.push(i);
+        w.push(v);
+        plats.push(Math.floor((i - START) / STEG) * SIDOR.length + SIDOR.findLastIndex(b => sida >= b));
+    }
+    // Hur mycket tyder varje kod på att det är en pil (öga 0) eller en skugga (öga 1)?
+    const yta = ds * (sidor.at(-1) * 2 / (sidor.length * 2 - 1)) / 4;   // så många mm² som punkten står för
+    const vikt = [0, 1].map(oga => Float32Array.from({ length: s.length * 7 }, (_, n) => {
+        const kod = n % 7;
+        return kod === OKAND ? 0 : VIKTER[oga][kod][plats[(n / 7) | 0]] / 10 * yta;
+    }));
+    return { s: Float32Array.from(s), w: Float32Array.from(w), vikt };
+};
+const SLUT = START + STEG * VIKTER[0][0].length / SIDOR.length;
+const PROV = lagProv(3, [0, 1, 2, 3, 4.5, 6, 8, 11, 14, 17]);
+const GLES = lagProv(6, [0, 2, 4, 7, 12]);
 
 // Var hamnar punkten s mm upp på pilen, sedd från oga (kameran eller lampan)?
 // pil = { x, y, lx, ly }: spetsen i mm, och hur mycket pilen lutar per mm ut från tavlan.
-function projicera(pil, oga, s) {
+export function projicera(pil, oga, s) {
     const h = s / Math.sqrt(1 + pil.lx ** 2 + pil.ly ** 2);
     const x = pil.x + pil.lx * h, y = pil.y + pil.ly * h, k = h / (oga.z - h);
     return { x: x + (x - oga.x) * k, y: y + (y - oga.y) * k };
 }
 
-// Hur väl stämmer den tänkta pilen med kartan? FULL_POANG är perfekt.
-function stod(varde, pil, oga) {
-    const bort = projicera(pil, oga, 60);
+const VANLIG_LANGD = 0.35;      // så långt sträcker sig bilden av en pil, per mm pil
+
+// Hur mycket tyder kartan på att den tänkta pilen (eller dess skugga) finns där?
+// Varje provpunkt bidrar med logaritmen av hur mycket troligare det vi ser är med en pil
+// än utan. Positivt talar för, negativt emot.
+// Med dold = kameran räknas inte det som pilen själv skymmer. Annars skulle samma pixlar kunna
+// räknas två gånger, både som pil och som skugga.
+function stod(karta, pil, oga, prov, vikt, dold) {
+    const bort = projicera(pil, oga, 70);
     let rx = bort.x - pil.x, ry = bort.y - pil.y;
     const l = Math.hypot(rx, ry) || 1;
     rx /= l; ry /= l;
-    let summa = 0, forra = -1, p;
-    for (const [s, sida, vikt] of PROV) {
-        if (s !== forra) { p = projicera(pil, oga, s); forra = s; }
-        const x = Math.round((p.x - ry * sida + HALV) * PX), y = Math.round((HALV - p.y - rx * sida) * PX);
-        if (x >= 0 && y >= 0 && x < N && y < N) summa += varde[y * N + x] * vikt;
+    let kx = 0, ky = 0, skala = 0;                  // pilens riktning sedd från kameran
+    if (dold) {
+        const p = projicera(pil, dold, 100), langd = Math.hypot(p.x - pil.x, p.y - pil.y) || 1;
+        kx = (p.x - pil.x) / langd; ky = (p.y - pil.y) / langd; skala = 100 / langd;
     }
-    return summa;
+    const sx = (pil.x + HALV) * PX + 0.5, sy = (HALV - pil.y) * PX + 0.5;
+    let summa = 0, forra = -999, px = 0, py = 0;
+    for (let n = 0; n < prov.s.length; n++) {
+        if (prov.s[n] !== forra) {
+            forra = prov.s[n];
+            const p = projicera(pil, oga, forra);
+            px = (p.x + HALV) * PX + 0.5; py = (HALV - p.y) * PX + 0.5;
+        }
+        const x = (px - ry * prov.w[n] * PX) | 0, y = (py - rx * prov.w[n] * PX) | 0;
+        if (dold) {
+            const dx = (x - sx) / PX, dy = (sy - y) / PX;
+            const s = (dx * kx + dy * ky) * skala, w = Math.abs(dx * ky - dy * kx);
+            if (s > 0 && s < 160 && w < (s < 27 ? 2 : s < 100 ? 5 : 15)) continue;
+        }
+        if (x > 0 && y > 0 && x < N && y < N) summa += vikt[n * 7 + karta[y * N + x]];
+    }
+    // Pekar pilen mot ögat ser den kort ut. Då ligger provpunkterna tätt och ska väga mindre.
+    return summa * l / 70 / VANLIG_LANGD;
 }
 
 // Pilar brukar sitta ganska rakt, med fjädern lite uppåt. Stor lutning kostar poäng.
 const lutningspris = pil => {
-    const l = Math.hypot(pil.lx, pil.ly - 0.08);
-    return l < 0.2 ? 60 * l * l : 2.4 + 16 * (l - 0.2);
+    const l = Math.hypot(pil.lx + 0.03, pil.ly - 0.1);
+    return l < 0.3 ? 400 * l * l : 36 + 240 * (l - 0.3);
 };
+const betygsatt = (karta, pil, kamera, lampa, prov) => stod(karta, pil, kamera, prov, prov.vikt[0])
+    + (lampa ? stod(karta, pil, lampa, prov, prov.vikt[1], kamera) : 0) - lutningspris(pil);
 
-// Slår ihop poängen för pilen och skuggan. Båda måste stämma någorlunda. Annars kan en
-// skugga ensam misstas för en pil.
-const vagSamman = (kropp, skugga, full) =>
-    kropp + skugga - 1.2 * Math.max(0, 0.5 * full - Math.min(kropp, skugga));
+// --- Grov sökning: en spets var fjärde mm över hela tavlan, med 25 olika lutningar ---
 
-// Gör om kartan till värden: plus där något ändrats, minus där inget hänt. Noll betyder
-// "vet inte": utanför tavlan, eller där en annan pil är i vägen.
-const KROPPSVARDE = [-0.8, 0.8, 1, -0.5, 0], SKUGGVARDE = [-0.8, 1, 0.5, 0, 0];
-function varden(karta, upptaget) {
-    const kropp = new Float32Array(N * N), skugga = new Float32Array(N * N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-        const i = y * N + x;
-        if (upptaget?.[i] || !paTavlan(x, y)) continue;
-        kropp[i] = KROPPSVARDE[karta[i]];
-        skugga[i] = SKUGGVARDE[karta[i]];
-    }
-    return { kropp, skugga };
+const LUTNINGAR = [-0.28, -0.16, -0.04, 0.08, 0.2].flatMap(lx => [-0.08, 0.04, 0.16, 0.3, 0.48].map(ly => ({ lx, ly })));
+const RUTNAT = [];
+for (let y = -200; y <= 200; y += 4) for (let x = -200; x <= 200; x += 4) {
+    if (x * x + y * y <= 200 * 200) RUTNAT.push({ x, y });
 }
+// Pilens delar: [från mm, till mm, halv bredd i mm] för nål, kropp, skaft och fjäder.
+const DELAR = [[3, 27, 1], [27, 81, 3], [81, 111, 2], [111, 162, 9]];
+const GROVA = [];
+for (let s = 6; s < 162; s += 7) GROVA.push({ s, del: DELAR.findIndex(d => s < d[1]) });
 
-// Medelvärden i en grövre karta (1 mm per ruta), för den första snabba sökningen.
-function grovKarta(varde) {
-    const M = N / 2, ut = new Float32Array(M * M);
-    for (let y = 1; y < M - 1; y++) for (let x = 1; x < M - 1; x++) {
-        let s = 0;
-        for (let dy = -2; dy <= 3; dy++) for (let dx = -2; dx <= 3; dx++) s += varde[(y * 2 + dy) * N + x * 2 + dx];
-        ut[y * M + x] = s / 36;
+// En suddig karta (1 mm per ruta) för varje del: så mycket tyder området på just den delen.
+const M = N / 2;
+function delkartor(karta, oga) {
+    return DELAR.map(([fran, till, halv]) => {
+        const snitt = Array.from({ length: 7 }, (_, kod) => {
+            if (kod === OKAND) return 0;
+            let summa = 0, antal = 0;
+            VIKTER[oga][kod].forEach((v, n) => {
+                const s = START + Math.floor(n / SIDOR.length) * STEG;
+                if (s >= fran && s < till && SIDOR[n % SIDOR.length] <= halv) { summa += v / 10; antal++; }
+            });
+            return summa / antal * halv * 2 * 7 / 4;
+        });
+        const ut = new Float32Array(M * M);
+        for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) {
+            const i = y * 2 * N + x * 2;
+            ut[y * M + x] = (snitt[karta[i]] + snitt[karta[i + 1]] + snitt[karta[i + N]] + snitt[karta[i + N + 1]]) / 4;
+        }
+        return sudda(sudda(ut, halv, 1, M), halv, M, 1);
+    });
+}
+// Medelvärde av 2 * r + 1 rutor i en riktning.
+function sudda(fran, r, steg, rad) {
+    const ut = new Float32Array(M * M);
+    for (let n = 0; n < M; n++) {
+        let summa = 0;
+        for (let i = -r; i < M; i++) {
+            if (i + r < M) summa += fran[n * rad + (i + r) * steg];
+            if (i - r - 1 >= 0) summa -= fran[n * rad + (i - r - 1) * steg];
+            if (i >= 0) ut[n * rad + i * steg] = summa / (2 * r + 1);
+        }
     }
     return ut;
-}
-
-const LUTNINGAR = [-0.24, -0.12, 0, 0.12, 0.24].flatMap(lx => [-0.08, 0.04, 0.16, 0.3, 0.48].map(ly => ({ lx, ly })));
-
-// Grov sökning: en spets var fjärde mm över hela tavlan, med 25 olika lutningar.
-const RUTNAT = [];
-for (let y = -188; y <= 188; y += 4) for (let x = -188; x <= 188; x += 4) {
-    if (x * x + y * y <= 188 * 188) RUTNAT.push({ x, y });
 }
 
 // Summan för varje läge och lutning, sedd från ett öga. Ordning: läge för läge.
-// Med urval räknas bara de numren ut, vilket går mycket fortare.
-function grovaSummor(grov, oga, urval) {
-    const M = N / 2, A = LUTNINGAR.length, prov = [];
-    for (const l of LUTNINGAR) for (let s = 6; s < LANGD; s += 7) {
+// Med urval räknas bara de numren ut.
+function grovaSummor(delar, oga, urval) {
+    const A = LUTNINGAR.length, G = GROVA.length, p = new Float64Array(A * G * 3);
+    LUTNINGAR.forEach((l, a) => GROVA.forEach(({ s }, g) => {
         const h = s / Math.sqrt(1 + l.lx ** 2 + l.ly ** 2), k = h / (oga.z - h);
-        prov.push(1 + k, l.lx * h * (1 + k) - oga.x * k + HALV, HALV - l.ly * h * (1 + k) + oga.y * k);
-    }
-    const p = Float64Array.from(prov), antal = urval ? urval.length : RUTNAT.length * A;
-    const ut = new Float32Array(antal);
+        p.set([1 + k, l.lx * h * (1 + k) - oga.x * k + HALV, HALV - l.ly * h * (1 + k) + oga.y * k], (a * G + g) * 3);
+    }));
+    const antal = urval ? urval.length : RUTNAT.length * A, ut = new Float32Array(antal);
+    const karta = GROVA.map(g => delar[g.del]);
     for (let n = 0; n < antal; n++) {
         const j = urval ? urval[n] : n, { x, y } = RUTNAT[(j / A) | 0];
-        let summa = 0;
-        for (let i = (j % A) * GROV_FULL * 3, slut = i + GROV_FULL * 3; i < slut; i += 3) {
+        let summa = 0, i = (j % A) * G * 3;
+        for (let g = 0; g < G; g++, i += 3) {
             const px = (x * p[i] + p[i + 1]) | 0, py = (p[i + 2] - y * p[i]) | 0;
-            if (px >= 0 && py >= 0 && px < M && py < M) summa += grov[py * M + px];
+            if (px >= 0 && py >= 0 && px < M && py < M) summa += karta[g][py * M + px];
         }
-        ut[n] = summa;
+        // Samma vägning som i stod: hur lång ser pilen ut härifrån?
+        const l = LUTNINGAR[j % A];
+        ut[n] = summa * Math.hypot(l.lx + (x - oga.x) / oga.z, l.ly + (y - oga.y) / oga.z) / VANLIG_LANGD;
     }
     return ut;
 }
-const GROV_FULL = 21;                                           // antal provpunkter per pil
-const GROVT_PRIS = LUTNINGAR.map(l => lutningspris(l) / 2);
+const GROVT_PRIS = LUTNINGAR.map(lutningspris);
 
-// De lägen där kameran ser något som kan vara en pil.
+// Lägger ihop pil och skugga. Pekar de åt samma håll ligger de på varandra, och då räknas
+// bara den ena.
+function ihop(kropp, skugga, r, a, kamera, lampa) {
+    let summa = kropp + skugga - GROVT_PRIS[a];
+    if (lampa && skugga > 0) {
+        const { x, y } = RUTNAT[r], { lx, ly } = LUTNINGAR[a];
+        const kx = lx * kamera.z + x - kamera.x, ky = ly * kamera.z + y - kamera.y;
+        const sx = lx * lampa.z + x - lampa.x, sy = ly * lampa.z + y - lampa.y;
+        const cos = (kx * sx + ky * sy) / Math.hypot(kx, ky) / Math.hypot(sx, sy);
+        if (cos > 0.9) summa -= Math.min(1, (cos - 0.9) / 0.08) * skugga;
+    }
+    return summa;
+}
+
+// De lägen där kameran ser något som kan vara en pil. En helt skymd pil ger summan 0.
 function mojliga(kropp) {
     const urval = [];
-    for (let j = 0; j < kropp.length; j++) if (kropp[j] > GROV_FULL * 0.25) urval.push(j);
+    for (let j = 0; j < kropp.length; j++) if (kropp[j] > 60) urval.push(j);
     return { urval, kropp: urval.map(j => kropp[j]) };
 }
 
 // Hittar den tänkta pil som stämmer bäst. lampa är null om det inte finns någon skugga.
-function bastaPil(v, kamera, lampa, antalFina) {
-    const { urval, kropp } = v.mojliga ?? mojliga(grovaSummor(grovKarta(v.kropp), kamera));
-    const skugga = lampa && grovaSummor(v.grovSkugga ?? grovKarta(v.skugga), lampa, urval);
+function bastaPil(karta, kamera, lampa, forsta) {
+    const { urval, kropp } = forsta?.mojliga ?? mojliga(grovaSummor(delkartor(karta, 0), kamera));
+    const skugga = lampa && grovaSummor(forsta?.skuggdelar ?? delkartor(karta, 1), lampa, urval);
     const kandidater = urval.map((j, n) => {
-        const i = j % LUTNINGAR.length;
-        const summa = (lampa ? vagSamman(kropp[n], skugga[n], GROV_FULL) : kropp[n]) - GROVT_PRIS[i];
-        return { ...RUTNAT[(j / LUTNINGAR.length) | 0], ...LUTNINGAR[i], summa };
-    });
-    kandidater.sort((a, b) => b.summa - a.summa);
+        const a = j % LUTNINGAR.length;
+        const r = (j / LUTNINGAR.length) | 0;
+        return { r, a, summa: ihop(kropp[n], lampa ? skugga[n] : 0, r, a, kamera, lampa) };
+    }).sort((a, b) => b.summa - a.summa);
 
-    // Fint: finjustera de bästa kandidaterna, en från varje del av tavlan.
+    // Fint: finjustera de bästa kandidaterna, en från varje del av tavlan. Först med få
+    // provpunkter, sedan de allra bästa med många.
     const utvalda = [];
-    for (const k of kandidater) {
+    for (const { r, a } of kandidater) {
+        const k = { ...RUTNAT[r], ...LUTNINGAR[a] };
         if (utvalda.every(u => Math.hypot(u.x - k.x, u.y - k.y) > 9)) utvalda.push(k);
-        if (utvalda.length === antalFina) break;
+        if (utvalda.length === (forsta ? 5 : 16)) break;
     }
-    return utvalda.map(k => finjustera(v, k, kamera, lampa)).sort((a, b) => b.poang - a.poang)[0];
+    const basta = utvalda.map(k => finjustera(karta, k, kamera, lampa, GLES, 1)).sort((a, b) => b.poang - a.poang);
+    if (forsta) return basta[0];
+    return basta.slice(0, 4).map(k => finjustera(karta, k, kamera, lampa, PROV, 0.6)).sort((a, b) => b.poang - a.poang)[0];
 }
 
 // Flyttar och lutar pilen i allt mindre steg så länge det blir bättre.
-function finjustera(v, start, kamera, lampa, riktningar = RIKTNINGAR) {
-    const betyg = p => {
-        const kropp = stod(v.kropp, p, kamera);
-        return (lampa ? vagSamman(kropp, stod(v.skugga, p, lampa), FULL_POANG) : kropp) - lutningspris(p);
-    };
-    let pil = { x: start.x, y: start.y, lx: start.lx, ly: start.ly }, poang = betyg(pil);
-    for (let steg = 1; steg > 0.1; steg *= 0.6) {
-        for (let varv = 0, battre = true; battre && varv < 12; varv++) {
+function finjustera(karta, start, kamera, lampa, prov, forstaSteg) {
+    let pil = start, poang = betygsatt(karta, pil, kamera, lampa, prov);
+    for (let steg = forstaSteg; steg > 0.1; steg *= 0.6) {
+        for (let varv = 0, battre = true; battre && varv < 8; varv++) {
             battre = false;
-            for (const [dx, dy, dlx, dly] of riktningar) {
+            for (const [dx, dy, dlx, dly] of RIKTNINGAR) {
                 const ny = {
                     x: pil.x + dx * steg * 3, y: pil.y + dy * steg * 3,
                     lx: pil.lx + dlx * steg * 0.08, ly: pil.ly + dly * steg * 0.08,
                 };
-                const b = betyg(ny);
+                const b = betygsatt(karta, ny, kamera, lampa, prov);
                 if (b > poang + 1e-6) { pil = ny; poang = b; battre = true; }
             }
         }
     }
-    return { ...pil, poang };
+    return { x: pil.x, y: pil.y, lx: pil.lx, ly: pil.ly, poang };
 }
 // Vrid runt spetsen, flytta spetsen, eller flytta spetsen medan bakänden står still.
 const RIKTNINGAR = [1, -1].flatMap(t => [
@@ -476,210 +411,131 @@ const RIKTNINGAR = [1, -1].flatMap(t => [
     [t, t, 0, 0], [t, -t, 0, 0], [0, 0, t, t], [0, 0, t, -t],
 ]);
 
-const VRID = RIKTNINGAR.filter(([dx, dy]) => !dx && !dy);        // spetsen står still
-const NALMARGINAL = 8;
-
-// Markerar det som en pil och dess skugga täcker, så att det inte räknas till nästa pil.
-function markera(upptaget, pil, ogon) {
-    for (const oga of ogon) for (let s = 0; s < LANGD + 6; s += 0.5) {
+// Det som en pil och dess skugga täcker blir "vet inte", så att det inte räknas till nästa pil.
+function gom(karta, pil, ogon) {
+    for (const oga of ogon) for (let s = 0; s < 168; s += 0.5) {
         const p = projicera(pil, oga, s), q = projicera(pil, oga, s + 1);
         const l = Math.hypot(q.x - p.x, q.y - p.y) || 1, rx = (q.x - p.x) / l, ry = (q.y - p.y) / l;
-        const bredd = s < SPETS ? 2.5 : s < 112 ? 6 : 21;
+        const bredd = s < 27 ? 2.5 : s < 105 ? 6 : 21;
         for (let b = -bredd; b <= bredd; b += 0.5) {
             const x = Math.round((p.x - ry * b + HALV) * PX), y = Math.round((HALV - p.y - rx * b) * PX);
-            if (x >= 0 && y >= 0 && x < N && y < N) upptaget[y * N + x] = 1;
+            if (x >= 0 && y >= 0 && x < N && y < N) karta[y * N + x] = OKAND;
         }
     }
 }
 
-// Hittar upp till max nya pilar. Varje pil får sakerhet (1 är perfekt) och skymd, som är
-// sant om något är i vägen för spetsen. forsta används av larLjus, som redan har räknat ut
-// en del och hellre är snabb än noggrann.
-export function hittaPilar(karta, kamera, lampa, max, forsta) {
+// Hittar upp till max nya pilar. Varje pil får sakerhet (0-1) och skymd, som är sant om
+// något är i vägen för spetsen.
+export function hittaPilar(karta, kamera, lampa, max) {
     const ogon = lampa ? [kamera, lampa] : [kamera];
-    const minst = FULL_POANG * ogon.length * 0.42;
-    const utanfor = (pilar, pil) => {               // allt som de andra pilarna täcker
-        const u = new Uint8Array(N * N);
-        for (const p of pilar) if (p !== pil) markera(u, p, ogon);
-        return u;
+    const utan = (pilar, pil) => {                  // kartan utan det som de andra pilarna täcker
+        const k = karta.slice();
+        for (const p of pilar) if (p !== pil) gom(k, p, ogon);
+        return k;
     };
-    let pilar = [];
+    let pilar = [], rest = karta;
     while (pilar.length < max) {
-        const v = forsta && !pilar.length ? forsta : varden(karta, utanfor(pilar));
-        const pil = bastaPil(v, kamera, lampa, forsta ? 6 : 24);
-        if (!pil || pil.poang < minst) break;
+        const pil = bastaPil(rest, kamera, lampa);
+        if (!pil || pil.poang < (pilar.length ? MINST_FLER : MINST)) break;
         pilar.push(pil);
+        rest = utan(pilar);
+        if (andradYta(rest) < 1500) break;          // allt är förklarat
     }
     // Finjustera varje pil igen när vi vet var de andra sitter.
-    if (pilar.length > 1) {
-        pilar = pilar.map(pil => finjustera(varden(karta, utanfor(pilar, pil)), pil, kamera, lampa));
-    }
+    if (pilar.length > 1) pilar = pilar.map(pil => finjustera(utan(pilar, pil), pil, kamera, lampa, PROV, 0.6));
     return pilar.map(pil => {
-        const u = pilar.length > 1 && utanfor(pilar, pil);
+        const k = pilar.length > 1 ? utan(pilar, pil) : karta;
         let dolt = 0;
-        for (let s = 0; s < SPETS; s++) {
+        for (let s = 0; s < 27; s++) {
             const p = projicera(pil, kamera, s);
-            const i = Math.round((HALV - p.y) * PX) * N + Math.round((p.x + HALV) * PX);
-            if (karta[i] === 4 || u?.[i]) dolt++;
+            if (k[Math.round((HALV - p.y) * PX) * N + Math.round((p.x + HALV) * PX)] === OKAND) dolt++;
         }
-        const skymd = dolt > SPETS / 2;
-        const nal = !skymd && !forsta && foljNalen(karta, u, pil, kamera);
-        if (nal) {
-            // Flytta spetsen men låt bakänden stå still. Lita på nålen bara om modellen
-            // tycker att pilen kan sitta så.
-            const lutad = { ...nal, lx: pil.lx - (nal.x - pil.x) / 110, ly: pil.ly - (nal.y - pil.y) / 110 };
-            const v = varden(karta, u);
-            const ny = [lutad, { ...pil, ...nal }].map(p => finjustera(v, p, kamera, lampa, VRID))
-                .reduce((a, b) => (b.poang > a.poang ? b : a));
-            if (ny.poang > pil.poang - NALMARGINAL) Object.assign(pil, nal);
-        }
-        return { ...pil, sakerhet: pil.poang / FULL_POANG / ogon.length, skymd };
+        return { ...pil, sakerhet: Math.min(1, pil.poang / ogon.length / NORMALT), skymd: dolt > 13 };
     });
 }
-
-// Modellen hittar rätt pil, men spetsen kan hamna några mm fel längs pilen. Syns nålen kan
-// vi följa den från kroppen ut till spetsen. Ger { x, y } eller null om det inte går.
-function foljNalen(karta, upptaget, pil, kamera) {
-    const typ = (x, y) => {
-        const i = Math.round((HALV - y) * PX) * N + Math.round((x + HALV) * PX);
-        return Math.hypot(x, y) < RADIE && !upptaget?.[i] && andrad(karta[i]) ? karta[i] : 0;
-    };
-
-    // Linjen genom kroppen, först enligt modellen. Den rättas efter mitten av det som syns.
-    const a = projicera(pil, kamera, SPETS + 5), b = projicera(pil, kamera, KROPP - 5);
-    const l = Math.hypot(b.x - a.x, b.y - a.y), rx = (b.x - a.x) / l, ry = (b.y - a.y) / l;
-    let sida = 0, lutning = 0;                      // linjen är s = sida + lutning * t
-    const bredd = t => {
-        const s0 = sida + lutning * t, px = s => [a.x + rx * t - ry * s, a.y + ry * t + rx * s];
-        const start = [0, 0.5, -0.5, 1, -1, 1.5, -1.5].find(d => typ(...px(s0 + d)));
-        if (start === undefined) return { bredd: 0, foremal: 0, mitt: s0 };
-        let fran = s0 + start, till = fran, foremal = 0;
-        while (till - s0 < 12 && typ(...px(till + 0.5))) till += 0.5;
-        while (s0 - fran < 12 && typ(...px(fran - 0.5))) fran -= 0.5;
-        for (let s = fran; s <= till; s += 0.5) if (typ(...px(s)) === 2) foremal += 0.5;
-        return { bredd: till - fran + 0.5, foremal, mitt: (fran + till) / 2 };
-    };
-    for (let varv = 0; varv < 2; varv++) {
-        let n = 0, st = 0, ss = 0, stt = 0, sts = 0;
-        for (let t = 0; t <= l; t += 0.5) {
-            const m = bredd(t);
-            if (m.bredd < 3 || m.bredd > 10) continue;
-            n++; st += t; ss += m.mitt; stt += t * t; sts += t * m.mitt;
-        }
-        const namnare = n * stt - st * st;
-        if (n < 20 || namnare < 1) return null;
-        lutning = Math.max(-0.1, Math.min(0.1, (n * sts - st * ss) / namnare));
-        sida = (ss - lutning * st) / n;
-        if (Math.abs(sida) > 5) return null;
-    }
-
-    // Var börjar kroppen? Gå framåt från dess mitt så länge det är föremål och inte skugga.
-    let kropp = l / 2, tomt = 0;
-    for (let t = kropp; t > -60 && tomt < 6; t -= 0.5) {
-        if (bredd(t).foremal >= 1.5) { kropp = t; tomt = 0; } else tomt += 0.5;
-    }
-    // Nålen är 1-3 mm bred och kan se ut som en skugga, eller inte synas alls. Den riktiga
-    // skuggan börjar vid spetsen och blir snabbt bred. Ligger den i linje med pilen sitter
-    // spetsen alltså där bredden ökar. Annars sitter den där ändringen tar slut.
-    let forst = kropp, bitstart = kropp, nos = true;
-    for (let t = kropp - 0.5; forst - t <= 8; t -= 0.5) {
-        const b = bredd(t).bredd;
-        if (b > 3.5 && !nos) {
-            forst = (bitstart - t <= 2 ? bitstart : t) - 1;     // skuggans kant är suddig
-            break;
-        }
-        if (b <= 3.5) nos = false;
-        if (b < 1) continue;
-        if (forst - t > 2) bitstart = t;
-        forst = t;
-    }
-    // Hur långt längs pilen ska spetsen flyttas? I sidled är modellen noggrannare.
-    const langs = (a.x - pil.x) * rx + (a.y - pil.y) * ry + forst;
-    return Math.abs(langs) < 30 ? { x: pil.x + rx * langs, y: pil.y + ry * langs } : null;
+// Hur stor del (0-1) av ändringen hör till pilarna? En hand lämnar mycket oförklarat.
+export function forklarat(karta, pilar, kamera, lampa) {
+    const rest = karta.slice();
+    for (const pil of pilar) gom(rest, pil, lampa ? [kamera, lampa] : [kamera]);
+    return 1 - andradYta(rest) / Math.max(1, andradYta(karta));
 }
 
-// --- 5. Var är lampan? ---
+// En pil som sitter utanför poängytan syns bara lite, och känns då inte igen som en pil.
+// Har något ändrats, men ingenting på själva poängytan, så är det en miss.
+export function missUtanfor(karta) {
+    let inne = 0, ute = 0, x = 0, y = 0;
+    for (let i = 0; i < N * N; i++) {
+        if (!andrad(karta[i])) continue;
+        const mx = i % N / PX - HALV, my = HALV - ((i / N) | 0) / PX;
+        if (mx * mx + my * my < 165 * 165) { inne++; continue; }
+        ute++; x += mx; y += my;
+    }
+    if (ute < 500 || inne > ute * 0.25) return null;
+    const k = 180 / Math.hypot(x, y);
+    return { x: x * k, y: y * k, lx: 0, ly: 0, poang: 0, sakerhet: 0.3, skymd: true };
+}
+const MINST = 350;              // lägre poäng än så är nog ingen pil
+const MINST_FLER = 800;         // två pilar på en gång är ovanligt, så det måste synas tydligt
+const NORMALT = 900;            // så mycket brukar en pil som syns bra ge per öga
+
+// --- 4. Var är lampan? ---
 //
-// Appen lär sig själv var lampan och kameran sitter. Den prövar många lägen och tar det
-// där pilarna och deras skuggor förklarar så mycket som möjligt av det som ändrats.
-// Ju fler pilar den har sett, desto säkrare blir svaret.
+// Appen lär sig själv var lampan sitter. Den prövar många lägen och tar det där pilarna och
+// deras skuggor stämmer bäst med det som ändrats. Fler pilar ger ett säkrare svar.
 //
-// minnen = [{ karta, antal }] från tidigare kast, start = det som gäller nu (eller null).
-// Ger { lampa, fokus, sakerhet }, där lampa är null om pilarna inte har någon skugga.
+// minnen = [{ karta, antal }] från tidigare kast, start = lampan som gäller nu (eller null).
+// Ger { lampa, sakerhet }, där lampa är null om pilarna inte har någon skugga.
 export function larLjus(minnen, H, bredd, hojd, start) {
-    const sida = Math.max(bredd, hojd);
-    const grund = minnen.map(m => {
-        const v = varden(m.karta);
-        return { ...v, ...m, grovKropp: grovKarta(v.kropp), grovSkugga: grovKarta(v.skugga) };
-    });
-    // Det som beror på kameran räknas bara ut en gång för varje brännvidd.
-    const sparat = new Map();
-    const medKamera = fokus => {
-        if (!sparat.has(fokus)) {
-            const kamera = kameralage(H, bredd, hojd, fokus);
-            sparat.set(fokus, { kamera, v: grund.map(g => ({ ...g, mojliga: mojliga(grovaSummor(g.grovKropp, kamera)) })) });
-        }
-        return sparat.get(fokus);
-    };
+    const kamera = kameralage(H, bredd, hojd);
+    const v = minnen.map(({ karta }) => ({
+        karta, skuggdelar: delkartor(karta, 1), mojliga: mojliga(grovaSummor(delkartor(karta, 0), kamera)),
+    }));
 
-    // Hur bra är ett läge? Andelen ändrade pixlar som pilarna och skuggorna täcker,
-    // gånger hur väl formen stämmer.
-    const prova = (fokus, lampa) => {
-        const { kamera, v } = medKamera(fokus);
+    // Grovt: många lampor.
+    const provade = [];
+    for (const lampa of LAMPOR) {
+        // Sitter lampan bakom kameran ligger skuggan gömd bakom pilen. Då går det inte
+        // att skilja dem åt, och samma pixlar skulle räknas två gånger.
+        if (Math.hypot(lampa.x / lampa.z - kamera.x / kamera.z, lampa.y / lampa.z - kamera.y / kamera.z) < 0.3) continue;
         let summa = 0;
         for (const m of v) {
-            const pilar = hittaPilar(m.karta, kamera, lampa, m.antal, m);
-            const tackt = new Uint8Array(N * N);
-            for (const p of pilar) markera(tackt, p, lampa ? [kamera, lampa] : [kamera]);
-            let alla = 0, med = 0;
-            for (let i = 0; i < tackt.length; i += 3) if (andrad(m.karta[i])) {
-                alla++;
-                med += tackt[i];
+            const { urval, kropp } = m.mojliga, skugga = grovaSummor(m.skuggdelar, lampa, urval);
+            let bast = 0;
+            for (let n = 0; n < urval.length; n++) {
+                if (kropp[n] + skugga[n] <= bast) continue;
+                const a = urval[n] % LUTNINGAR.length, r = (urval[n] / LUTNINGAR.length) | 0;
+                bast = Math.max(bast, ihop(kropp[n], skugga[n], r, a, kamera, lampa));
             }
-            summa += pilar.reduce((s, p) => s + p.sakerhet, 0) / m.antal * med / (alla || 1);
+            summa += bast - avstandspris(lampa);
         }
-        return { fokus, lampa, sakerhet: summa / v.length };
-    };
-
-    // Grovt: många lampor och två brännvidder.
-    const provade = [];
-    for (const f of [0.58, 0.68]) {
-        const { kamera, v } = medKamera(f * sida);
-        for (const lampa of LAMPOR) {
-            // Sitter lampan bakom kameran ligger skuggan gömd bakom pilen. Då går det inte
-            // att skilja dem åt, och samma pixlar skulle räknas två gånger.
-            if (Math.hypot(lampa.x / lampa.z - kamera.x / kamera.z, lampa.y / lampa.z - kamera.y / kamera.z) < 0.3) continue;
-            let summa = 0;
-            for (const m of v) {
-                const { urval, kropp } = m.mojliga, skugga = grovaSummor(m.grovSkugga, lampa, urval);
-                let bast = 0;
-                for (let n = 0; n < urval.length; n++) {
-                    if (kropp[n] + skugga[n] <= bast) continue;
-                    bast = Math.max(bast, vagSamman(kropp[n], skugga[n], GROV_FULL) - GROVT_PRIS[urval[n] % LUTNINGAR.length]);
-                }
-                summa += bast;
-            }
-            provade.push({ fokus: f * sida, lampa, summa });
-        }
+        provade.push({ lampa, summa });
     }
     provade.sort((a, b) => b.summa - a.summa);
 
     // Fint: titta noga på de bästa, och på det som gällde förut. Justera sedan vinnaren.
-    const forslag = [...provade.slice(0, 24), { fokus: 0.63 * sida, lampa: null }, ...(start ? [start] : [])];
-    let bast = forslag.map(p => prova(p.fokus, p.lampa)).sort((a, b) => b.sakerhet - a.sakerhet)[0];
-    if (bast.lampa) for (const steg of [1, 1, 0.5]) for (const [dx, dy, dz, df] of LJUSSTEG) {
+    const prova = lampa => {
+        const pilar = v.map(m => bastaPil(m.karta, kamera, lampa, m));
+        return { lampa, pilar, poang: pilar.reduce((s, p) => s + (p?.poang ?? 0), 0) - v.length * avstandspris(lampa) };
+    };
+    const forslag = [...provade.slice(0, 12).map(p => p.lampa), null, ...(start ? [start] : [])];
+    let bast = forslag.map(prova).sort((a, b) => b.poang - a.poang)[0];
+    if (bast.lampa) for (const steg of [1, 1, 0.5, 0.25]) for (const [dx, dy, dz] of LJUSSTEG) {
         // dz flyttar lampan närmare eller längre bort i samma riktning.
-        const { lampa: l, fokus } = bast, k = 1 + dz * steg;
-        const ny = prova(fokus * (1 + df * steg), { x: (l.x + dx * l.z * steg) * k, y: (l.y + dy * l.z * steg) * k, z: l.z * k });
-        if (ny.sakerhet > bast.sakerhet) bast = ny;
+        const l = bast.lampa, k = 1 + dz * steg;
+        const lampa = { x: (l.x + dx * l.z * steg) * k, y: (l.y + dy * l.z * steg) * k, z: l.z * k };
+        const pilar = bast.pilar.map((p, i) => p && finjustera(v[i].karta, p, kamera, lampa, GLES, 0.5));
+        const poang = pilar.reduce((s, p) => s + (p?.poang ?? 0), 0) - v.length * avstandspris(lampa);
+        if (poang > bast.poang) bast = { lampa, pilar, poang };
     }
-    return bast;
+    return { lampa: bast.lampa, sakerhet: Math.min(1, bast.poang / v.length / (bast.lampa ? 2 : 1) / NORMALT) };
 }
 
+// Hur långt bort lampan är syns dåligt på skuggorna. Gissa på ungefär 1,2 meter om de inte
+// tydligt säger något annat.
+const avstandspris = lampa => lampa ? 60 * Math.log(lampa.z / 1200) ** 2 : 0;
+
 const LAMPOR = [];
-for (const z of [500, 800, 1300, 2200]) for (let x = -5; x <= 5; x++) for (let y = -2; y <= 6; y++) {
+for (const z of [600, 1000, 1700]) for (let x = -5; x <= 5; x++) for (let y = -2; y <= 6; y++) {
     LAMPOR.push({ x: x * 0.2 * z, y: y * 0.2 * z, z });
 }
-const LJUSSTEG = [1, -1].flatMap(t => [
-    [t * 0.08, 0, 0, 0], [0, t * 0.08, 0, 0], [0, 0, t * 0.3, 0], [0, 0, 0, t * 0.08],
-]);
+const LJUSSTEG = [1, -1].flatMap(t => [[t * 0.08, 0, 0], [0, t * 0.08, 0], [0, 0, t * 0.3]]);

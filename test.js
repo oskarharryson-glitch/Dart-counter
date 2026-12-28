@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { poang, traff, sektorer } from "./poang.js";
+import { naraTrad, poang, traff, sektorer } from "./poang.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
 import { kalibreringspunkter } from "./tavla.js";
 
@@ -23,6 +23,13 @@ test("varje sektor träffas i mitten och nära båda trådarna", () => {
             assert.equal(traff(130 * Math.sin(v), 130 * Math.cos(v)).sektor, sektor);
         }
     });
+});
+
+test("pilar precis vid en tråd känns igen", () => {
+    assert.equal(naraTrad(0, 130), false);              // mitt i 20
+    assert.equal(naraTrad(0, 107.5), true);             // precis utanför trippeln
+    const v = 8.8 * Math.PI / 180;                      // 0,5 mm från tråden mellan 20 och 1
+    assert.equal(naraTrad(130 * Math.sin(v), 130 * Math.cos(v)), true);
 });
 
 // En låtsaskamera 45° från sidan och lite underifrån, 450 mm från tavlan.

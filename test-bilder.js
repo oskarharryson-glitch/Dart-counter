@@ -7,8 +7,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import zlib from "node:zlib";
-import { traff } from "./poang.js";
-import { beraknaHomografi } from "./homografi.js";
+import { sattRingar, traff } from "./poang.js";
+import { beraknaHomografi, transformera } from "./homografi.js";
+import { finjusteraKalibrering, matRingar } from "./kalibrering.js";
 import { kalibreringspunkter } from "./tavla.js";
 import { Pilvakt } from "./pilvakt.js";
 import { larLjus } from "./detektering.js";
@@ -17,18 +18,21 @@ const mapp = new URL("./testbilder/", import.meta.url);
 const finns = fs.existsSync(new URL("facit.json", mapp));
 const serier = finns ? JSON.parse(fs.readFileSync(new URL("facit.json", mapp))) : [];
 
-// Låtsas vara kameran: samma bild kommer fem gånger i rad, som när tavlan är stilla.
+const homografi = serie => beraknaHomografi(kalibreringspunkter, serie.kalibrering.map(([x, y]) => ({ x, y })));
+
+// Låtsas vara kameran: samma bild kommer femton gånger i rad, som när tavlan är stilla.
 // Som i appen räknas lampans läge ut från noll efter de första kasten.
-function spela(serie, { bilder: ordning, lar = 3 }) {
+// Med gunga = true flyttar sig tavlan ett par pixlar från bild till bild.
+function spela(serie, { bilder: ordning, lar = 3, gunga }) {
     const bilder = {};
     for (const nr of ordning) bilder[nr] ??= lasPng(new URL(serie.bilder[nr], mapp));
-    const H = beraknaHomografi(kalibreringspunkter, serie.kalibrering.map(([x, y]) => ({ x, y })));
-    const vakt = new Pilvakt(H, bilder[ordning[0]]);
+    const vakt = new Pilvakt(homografi(serie), bilder[ordning[0]]);
+    sattRingar(matRingar(bilder[ordning[0]], vakt.H));
     const svar = [];
     ordning.forEach((nr, i) => {
-        const liten = forminska(bilder[nr]);
-        for (let k = 0; k < 5; k++) {
-            const s = vakt.steg(liten, () => bilder[nr], (i * 5 + k) * 120);
+        for (let k = 0; k < 15; k++) {
+            const bild = gunga ? flytta(bilder[nr], [0, 2, 4, 5, 4, 2][k % 6], [0, 1, 1, 2, 1, 1][k % 6]) : bilder[nr];
+            const s = vakt.steg(forminska(bild), () => bild, (i * 15 + k) * 60);
             if (!s || s.typ === "rorelse") continue;
             if (s.typ !== "pilar" && s.typ !== "lar") {
                 svar.push(s.typ);
@@ -50,12 +54,35 @@ for (const serie of serier) for (const foljd of serie.foljder) {
         assert.deepEqual(spela(serie, foljd), foljd.svar);
     });
 }
+// Punkter som är satta en bit fel ska hamna på samma ställe som punkter som är satta rätt.
+for (const serie of serier) test(`${serie.namn}: kalibreringen rättar sneda punkter`, () => {
+    const bild = lasPng(new URL(serie.bilder[0], mapp));
+    const ratt = finjusteraKalibrering(bild, homografi(serie));
+    assert.ok(ratt.fel < 0.8 && ratt.antal > 0.85, `fel ${ratt.fel} mm, ${ratt.antal} av kanterna`);
+    const sneda = serie.kalibrering.map(([x, y], i) => [x + [9, -8, 7, -9][i], y + [-7, 8, 9, -8][i]]);
+    const svar = finjusteraKalibrering(bild, homografi({ kalibrering: sneda }));
+    for (const p of kalibreringspunkter) {
+        const a = transformera(ratt.H, p), b = transformera(svar.H, p);
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1);
+    }
+});
 test("testbilder saknas", { skip: finns }, () => {});
+
+function flytta({ width, height, data }, dx, dy) {
+    const ut = new Uint8ClampedArray(data.length);
+    for (let y = dy; y < height; y++) {
+        const fran = (y - dy) * width * 4;
+        ut.set(data.subarray(fran, fran + (width - dx) * 4), (y * width + dx) * 4);
+    }
+    return { width, height, data: ut };
+}
 
 function forminska({ width, height, data }, k = 4) {
     const b = Math.floor(width / k), h = Math.floor(height / k), ut = new Uint8ClampedArray(b * h * 4);
     for (let y = 0; y < h; y++) for (let x = 0; x < b; x++) for (let c = 0; c < 4; c++) {
-        ut[(y * b + x) * 4 + c] = data[(y * k * width + x * k) * 4 + c];
+        let summa = 0;                              // medelvärdet av k x k pixlar, som i webbläsaren
+        for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) summa += data[((y * k + dy) * width + x * k + dx) * 4 + c];
+        ut[(y * b + x) * 4 + c] = summa / (k * k);
     }
     return { width: b, height: h, data: ut };
 }

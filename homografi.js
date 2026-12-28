@@ -34,8 +34,9 @@ export function transformera(H, { x, y }) {
     };
 }
 
-// Gausselimination: förenklar ekvationerna tills varje rad har en enda okänd kvar.
-function losEkvationer(rader) {
+// Gausselimination: varje rad är en ekvation, med högerledet sist. Förenklar ekvationerna
+// tills varje rad har en enda okänd kvar.
+export function losEkvationer(rader) {
     const n = rader.length;
 
     for (let kol = 0; kol < n; kol++) {

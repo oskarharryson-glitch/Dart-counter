@@ -3,8 +3,9 @@
 // Alla punkter sparas i videons pixlar, inte skärmens. Då stämmer de även
 // när skärmen vrids eller panelen ändrar storlek.
 
-import { traff } from "./poang.js";
+import { naraTrad, sattRingar, traff } from "./poang.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
+import { finjusteraKalibrering, matRingar } from "./kalibrering.js";
 import { kalibreringspunkter, ritaTavla } from "./tavla.js";
 import { Kamera } from "./kamera.js";
 import { Pilvakt } from "./pilvakt.js";
@@ -26,6 +27,7 @@ let status = "";
 let vakt = null;             // letar efter pilar (se pilvakt.js)
 let larare = null;           // tråden som räknar ut var lampan sitter (se ljus.js)
 let inlast = false;          // kommer kalibreringen från en tidigare gång?
+let inpassad = false;        // har appen själv hittat trådarna?
 let bildTillTavla = null;    // homografi: pixlar -> mm
 let tavlaTillBild = null;    // homografi: mm -> pixlar
 let drag = null;             // den punkt som fingret håller i just nu
@@ -37,7 +39,7 @@ function raknaOmHomografi() {
 }
 
 // Lampan sitter still i förhållande till tavlan. Därför sparas den till nästa gång.
-const ljusnyckel = () => kamera.nyckel + " ljus";
+const ljusnyckel = () => kamera.nyckel + " ljus 2";
 
 function sparaKalibrering() {
     if (bildTillTavla) localStorage.setItem(kamera.nyckel, JSON.stringify(punkter));
@@ -48,6 +50,7 @@ function sparaKalibrering() {
 function lasKalibrering() {
     punkter = JSON.parse(localStorage.getItem(kamera.nyckel)) ?? [];
     inlast = punkter.length === 4;
+    inpassad = false;
     lage = "kalibrera";
     vakt = null;
     pilar = [];
@@ -55,7 +58,21 @@ function lasKalibrering() {
     drag = null;
     lupp.hidden = true;
     raknaOmHomografi();
+    passaIn();
     uppdatera();
+}
+
+// Letar upp trådarna i bilden och flyttar punkterna så att linjerna följer dem exakt.
+function passaIn() {
+    if (!tavlaTillBild) return;
+    const fin = finjusteraKalibrering(hamtaBild(1), tavlaTillBild);
+    inpassad = fin !== null && fin.antal > 0.6;
+    if (inpassad) flyttaPunkter(fin.H);
+}
+
+function flyttaPunkter(H) {
+    punkter = kalibreringspunkter.map(p => transformera(H, p));
+    raknaOmHomografi();
 }
 
 // --- Skärmen ---
@@ -106,8 +123,9 @@ function uppdatera() {
 }
 
 const namn = lista => lista.map(p => traff(p.x, p.y).namn);
-// Skymd spets eller dålig passning: användaren bör titta själv.
-const osaker = pil => !pil.rattad && (pil.skymd || pil.sakerhet < 0.6);
+// Skymd spets, dålig passning eller precis vid en tråd: användaren bör titta själv.
+const otydlig = pil => pil.skymd || pil.sakerhet < 0.6;
+const osaker = pil => !pil.rattad && (otydlig(pil) || naraTrad(pil.x, pil.y));
 const summa = lista => lista.reduce((s, p) => s + traff(p.x, p.y).poang, 0);
 
 function instruktion() {
@@ -117,6 +135,7 @@ function instruktion() {
             + "möter dubbelringens ytterkant.";
     }
     if (!bildTillTavla) return "Punkterna ligger i fel ordning. Dra dem rätt eller börja om.";
+    if (inpassad) return "Appen hittade trådarna. Följer linjerna tavlan? Tryck på Klar.";
     if (inlast) return "Sparad kalibrering. Följer linjerna tavlan? Annars drar du i punkterna.";
     return "Dra i punkterna tills linjerna följer trådarna. Tryck sedan på Klar.";
 }
@@ -257,14 +276,17 @@ for (const typ of ["pointerup", "pointercancel"]) {
         drag = null;
         vald = null;
         lupp.hidden = true;
-        if (lage === "kalibrera") sparaKalibrering();
+        if (lage === "kalibrera") {
+            passaIn();
+            sparaKalibrering();
+        }
         uppdatera();
     });
 }
 
 function punktFlyttad() {
     if (lage === "kalibrera") {
-        inlast = false;
+        inlast = inpassad = false;
         raknaOmHomografi();
     } else {
         Object.assign(drag.punkt.pil, transformera(bildTillTavla, drag.punkt), { rattad: true });
@@ -277,7 +299,13 @@ function punktFlyttad() {
 
 $("klar").addEventListener("click", () => {
     lage = "poang";
-    vakt = new Pilvakt(tavlaTillBild, hamtaBild(1), JSON.parse(localStorage.getItem(ljusnyckel())));
+    const bild = hamtaBild(1);
+    vakt = new Pilvakt(tavlaTillBild, bild, JSON.parse(localStorage.getItem(ljusnyckel())));
+    if (vakt.foljer) {
+        flyttaPunkter(vakt.H);
+        sparaKalibrering();
+        sattRingar(matRingar(bild, vakt.H));
+    }
     status = "Vänta, läser in den tomma tavlan …";
     uppdatera();
 });
@@ -321,9 +349,16 @@ function hamtaBild(forminskning) {
     return ctx.getImageData(0, 0, b, h);
 }
 
-// Tittar på tavlan ungefär åtta gånger i sekunden.
+// Tittar på tavlan 10-15 gånger i sekunden. Pausen räknas från att förra varvet är klart,
+// så att en långsam mobil inte hamnar efter.
 function titta() {
-    setTimeout(titta, 120);
+    try {
+        tittaEnGang();
+    } finally {
+        setTimeout(titta, 50);
+    }
+}
+function tittaEnGang() {
     if (!vakt || drag || video.paused || !video.videoWidth) return;
     const start = performance.now();
     const svar = vakt.steg(hamtaBild(4), () => hamtaBild(1), start);
@@ -344,7 +379,7 @@ function hantera(svar, ms) {
             : "Fler än tre pilar? Dra ut dem för att börja nästa runda.";
     }
     if (svar.typ === "tomt") nyRunda();
-    if (svar.typ === "pilar" || svar.typ === "lar") larKannaLjuset();
+    if (svar.typ === "lar" || (svar.typ === "pilar" && (!lampanSaker() || nya.some(otydlig)))) larKannaLjuset();
 
     status = {
         redo: "Redo. Kasta!",
@@ -358,16 +393,17 @@ function hantera(svar, ms) {
 
     // Mobilen kan ha rört sig lite. Flytta linjer och punkter lika mycket.
     if (svar.typ !== "rorelse" && svar.typ !== "tappad") {
-        punkter = kalibreringspunkter.map(p => transformera(vakt.H, p));
-        raknaOmHomografi();
+        flyttaPunkter(vakt.H);
     }
     if (svar.typ !== "rorelse") uppdatera();
 }
 
-// Låter tråden räkna på de senaste kasten. Bara de första kasten efter kalibreringen
-// behövs. Kommer fler medan den räknar tas de med nästa gång.
+// Efter fem kast vet vi var lampan är. Då räcker det att räkna om när en pil verkar osäker.
+const lampanSaker = () => vakt.ljus?.antal >= 5;
+
+// Låter tråden räkna på de senaste kasten. Kommer fler medan den räknar tas de med nästa gång.
 function larKannaLjuset() {
-    if (larare || vakt.fardiglart) return;
+    if (larare) return;
     const minaKast = vakt, antal = vakt.minnen.length, nyckel = ljusnyckel();
     const klar = () => { larare.terminate(); larare = null; };
     larare = new Worker("ljus.js", { type: "module" });
@@ -378,15 +414,15 @@ function larKannaLjuset() {
             return;
         }
         const fore = namn(pilar).join(" · ");
+        data.antal = antal;
         const svar = vakt.sattLjus(data);
-        vakt.fardiglart = antal >= 5;
         if (svar?.typ !== "oklart") localStorage.setItem(nyckel, JSON.stringify(data));
         if (svar) {
             hantera(svar, 0);
         } else if (namn(pilar).join(" · ") !== fore) {
             status = `Hittade lampan bättre och rättade ${fore} till ${namn(pilar).join(" · ")}`;
         }
-        if (vakt.minnen.length > antal) larKannaLjuset();
+        if (vakt.minnen.length > antal && !lampanSaker()) larKannaLjuset();
         uppdatera();
     };
     larare.onerror = fel => {

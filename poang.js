@@ -15,6 +15,10 @@ export const radier = {
     dubbelYttre: 170,
 };
 
+// Ringarnas innerkanter skiljer någon mm mellan olika tavlor. Appen mäter dem (matRingar i
+// kalibrering.js) och lägger in de rätta måtten här.
+export const sattRingar = matt => Object.assign(radier, matt);
+
 // Vad ger en pil i (x, y)? Ger t.ex. { namn: "T20", sektor: 20, multipel: 3, poang: 60 }.
 export function traff(x, y) {
     const r = Math.hypot(x, y);
@@ -46,6 +50,16 @@ export function traff(x, y) {
     }
 
     return { namn: bokstav + sektor, sektor, multipel, poang: sektor * multipel };
+}
+
+// Sitter spetsen så nära en tråd att ett litet mätfel ger en annan poäng?
+// Provar åtta punkter runt om, marginal mm bort.
+export function naraTrad(x, y, marginal = 1) {
+    const { namn } = traff(x, y);
+    return [0, 1, 2, 3, 4, 5, 6, 7].some(i => {
+        const v = i * Math.PI / 4;
+        return traff(x + marginal * Math.cos(v), y + marginal * Math.sin(v)).namn !== namn;
+    });
 }
 
 // Bara poängen som ett tal.
