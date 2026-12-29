@@ -10,17 +10,72 @@
     <script type="module" src="app.js"></script>
 </head>
 <body>
+    <!-- Menyn ligger ovanpå allt annat tills man har valt ett spel. Se meny.js. -->
+    <div id="meny">
+        <section id="huvudmeny">
+            <canvas id="tavelbild" width="640" height="640" aria-hidden="true"></canvas>
+            <h1 tabindex="-1">Dartpoäng</h1>
+            <button id="fortsatt" class="viktig" hidden><strong>Fortsätt spelet</strong> <span id="pagaende"></span></button>
+            <button id="spela">Spela</button>
+            <button id="kalibreramer">Kamera och kalibrering</button>
+            <p class="svag">Fäst mobilen så att hela tavlan syns. Bilden stannar i mobilen.</p>
+        </section>
+
+        <section id="valjspel" hidden>
+            <header>
+                <button id="tillhuvudmeny" class="bakat" aria-label="Till huvudmenyn">‹</button>
+                <h2 tabindex="-1">Välj spel</h2>
+            </header>
+            <div id="spellista"></div>
+        </section>
+
+        <section id="spelval" hidden>
+            <header>
+                <button id="tillspellista" class="bakat" aria-label="Till listan med spel">‹</button>
+                <h2 id="speltitel" tabindex="-1"></h2>
+            </header>
+            <p id="spelregler" class="svag"></p>
+            <fieldset id="utval" class="val">
+                <legend>Avsluta med</legend>
+                <label><input type="radio" name="ut" value="enkel"><span>Enkel-out</span></label>
+                <label><input type="radio" name="ut" value="dubbel" checked><span>Dubbel-out</span></label>
+            </fieldset>
+            <fieldset id="legval" class="val">
+                <legend>Först till antal leg</legend>
+                <label><input type="radio" name="leg" value="1" checked><span>1</span></label>
+                <label><input type="radio" name="leg" value="2"><span>2</span></label>
+                <label><input type="radio" name="leg" value="3"><span>3</span></label>
+                <label><input type="radio" name="leg" value="5"><span>5</span></label>
+            </fieldset>
+            <fieldset id="livval" class="val">
+                <legend>Antal liv</legend>
+                <label><input type="radio" name="liv" value="1"><span>1</span></label>
+                <label><input type="radio" name="liv" value="2"><span>2</span></label>
+                <label><input type="radio" name="liv" value="3" checked><span>3</span></label>
+                <label><input type="radio" name="liv" value="5"><span>5</span></label>
+            </fieldset>
+            <fieldset>
+                <legend>Spelare</legend>
+                <div id="namnlista"></div>
+                <button id="fler">Lägg till spelare</button>
+            </fieldset>
+            <fieldset id="borjarval" class="val">
+                <legend>Vem börjar?</legend>
+                <label><input type="radio" name="borjar" value="lista" checked><span>Överst i listan</span></label>
+                <label><input type="radio" name="borjar" value="bull"><span>Närmast bull</span></label>
+            </fieldset>
+            <div class="nederst">
+                <p id="ersatter" class="svag" hidden>Spelet som pågår avslutas.</p>
+                <button id="starta" class="viktig">Starta spelet</button>
+            </div>
+        </section>
+    </div>
+
     <main id="scen">
         <!-- Canvasen ligger ovanpå videon och tar emot alla tryck. -->
         <video id="video" playsinline muted></video>
         <canvas id="overlagg"></canvas>
         <canvas id="lupp" width="320" height="320" hidden></canvas>
-
-        <div id="start">
-            <h1>Dartpoäng</h1>
-            <p>Fäst mobilen så att hela tavlan syns. Bilden stannar i mobilen.</p>
-            <button id="startknapp" class="viktig">Starta kameran</button>
-        </div>
     </main>
 
     <section id="panel" hidden>
@@ -52,7 +107,8 @@
             <button id="borjaom">Börja om</button>
             <button id="tabort">Ta bort pilen</button>
             <button id="nasta" class="viktig">Nästa</button>
-            <button id="nyttspel">Nytt spel</button>
+            <button id="hoppaover">Hoppa över</button>
+            <button id="tillmeny">Meny</button>
         </div>
 
         <details id="mer">
@@ -89,35 +145,15 @@
         </div>
     </dialog>
 
-    <dialog id="spelval" aria-labelledby="spelvaltitel">
-        <form method="dialog">
-            <h2 id="spelvaltitel">Nytt spel</h2>
-            <fieldset id="typval" class="val"><legend>Spel</legend></fieldset>
-            <fieldset id="utval" class="val">
-                <legend>Avsluta med</legend>
-                <label><input type="radio" name="ut" value="enkel"><span>Enkel-out</span></label>
-                <label><input type="radio" name="ut" value="dubbel"><span>Dubbel-out</span></label>
-            </fieldset>
-            <fieldset id="legval" class="val">
-                <legend>Först till antal leg</legend>
-                <label><input type="radio" name="leg" value="1"><span>1</span></label>
-                <label><input type="radio" name="leg" value="2"><span>2</span></label>
-                <label><input type="radio" name="leg" value="3"><span>3</span></label>
-                <label><input type="radio" name="leg" value="5"><span>5</span></label>
-            </fieldset>
-            <fieldset>
-                <legend>Spelare</legend>
-                <div id="namnlista"></div>
-                <div class="knappar">
-                    <button type="button" id="fler">Lägg till</button>
-                    <button type="button" id="farre">Ta bort</button>
-                </div>
-            </fieldset>
-            <div class="knappar">
-                <button value="starta" class="viktig">Starta</button>
-                <button value="avbryt" formnovalidate>Avbryt</button>
-            </div>
-        </form>
+    <!-- När någon har vunnit -->
+    <dialog id="slut" aria-labelledby="sluttitel">
+        <h2 id="sluttitel"></h2>
+        <ol id="slutlista"></ol>
+        <div class="knappar">
+            <button id="spelaigen" class="viktig">Spela igen</button>
+            <button id="slutmeny">Till menyn</button>
+            <button id="rattaslut">Något blev fel, gå tillbaka</button>
+        </div>
     </dialog>
 
     <p id="meddelande" role="status" hidden></p>

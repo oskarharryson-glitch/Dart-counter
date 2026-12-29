@@ -4,8 +4,10 @@
 // när skärmen vrids eller panelen ändrar storlek.
 
 import { falt, naraTrad, sattRingar, traff } from "./poang.js";
-import { visaStallning } from "./stallning.js";
-import { arX01, backa, nyttSpel, rakna, speltyper, utgang } from "./spel.js";
+import { bulltext, handelse, slutresultat, tips, visaBull, visaStallning } from "./stallning.js";
+import { backa, nyttSpel, rakna, speltyp } from "./spel.js";
+import { arBull, nyttBullkast, raknaBull } from "./bull.js";
+import { Meny } from "./meny.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
 import { finjusteraKalibrering, matRingar } from "./kalibrering.js";
 import { kalibreringspunkter, ritaTavla } from "./tavla.js";
@@ -23,10 +25,12 @@ const kamera = new Kamera(video);
 
 let lage = "kalibrera";      // "kalibrera" eller "poang"
 let punkter = [];            // kalibreringspunkterna i bilden, högst fyra
-let spel = lasSpel();        // allt som har kastats (se spel.js)
+let spel = lasSpel();        // allt som har kastats (se spel.js), eller ett bullkast (se bull.js)
 const match = new Match(spel);  // håller ihop spelet med pilarna i tavlan (se match.js)
 let rattas = null;           // pilen som tangentbordet är öppet för
 let vald = null;             // pilen som användaren rättar
+let siktaNy = false;         // nästa tryck i bilden är en ny pil, även om det sitter en nära
+const REDO = "Redo. Kasta!";
 let status = "";
 let vakt = null;             // letar efter pilar (se pilvakt.js)
 let larare = null;           // tråden som räknar ut var lampan sitter (se ljus.js)
@@ -42,11 +46,15 @@ const pilar = () => match.pilar;
 function lasSpel() {
     try {
         const sparat = JSON.parse(localStorage.getItem("dart.spel"));
-        if (sparat?.turer?.length) return sparat;
+        if (sparat?.turer?.length && (arBull(sparat) || speltyp(sparat.typ))) return sparat;
     } catch (fel) {
         console.warn("Kunde inte läsa det sparade spelet:", fel);
     }
     return null;
+}
+
+function sparaSpel() {
+    localStorage.setItem("dart.spel", JSON.stringify(spel));
 }
 
 function raknaOmHomografi() {
@@ -119,7 +127,9 @@ function uppdatera() {
     $("klar").hidden = !kalibrerar;
     $("borjaom").hidden = !kalibrerar;
     const siktar = vald !== null;
-    $("nasta").hidden = $("nyttspel").hidden = kalibrerar || siktar;
+    $("nasta").hidden = kalibrerar || siktar;
+    $("hoppaover").hidden = true;
+    $("tillmeny").hidden = siktar;
     $("tabort").hidden = kalibrerar || !siktar;
     $("omkalibrera").hidden = $("tomtavla").hidden = kalibrerar;
     $("resultat").hidden = kalibrerar;
@@ -129,14 +139,14 @@ function uppdatera() {
 
     if (kalibrerar || !spel) return;
     match.uppdatera();
-    localStorage.setItem("dart.spel", JSON.stringify(spel));
+    sparaSpel();
+    $("runda").hidden = $("forra").hidden = arBull(spel);
+    if (arBull(spel)) return uppdateraBull(siktar);
+
     const r = rakna(spel);
     visaStallning($("stallning"), spel, r);
-
-    const viktigt = siktar ? "" : handelse(r);
-    $("status").textContent = siktar ? "Tryck där spetsen sitter, eller ta bort pilen."
-        : viktigt || [status, utgangstips(r)].filter(Boolean).join(" ");
-    $("status").classList.toggle("stor", viktigt !== "");
+    visaStatus(siktar, handelse(spel, r), [status, tips(spel, r, pilar().length)]);
+    $("nasta").textContent = r.vinnare === null ? "Nästa" : "Resultat";
     document.querySelectorAll(".pil").forEach((knapp, i) => {
         const pil = pilar()[i];
         knapp.textContent = pil ? pil.traff.namn + (osaker(pil) ? " ?" : "") : "–";
@@ -146,29 +156,38 @@ function uppdatera() {
         knapp.classList.toggle("vald", pil !== undefined && pil === vald);
         knapp.ariaLabel = pil ? `Pil ${i + 1}: ${pil.traff.namn}. Tryck för att ändra.` : `Mata in pil ${i + 1}`;
     });
-    $("summa").textContent = r.tur.bust ? "Bust" : summa(pilar());
+    $("summa").textContent = r.tur.bust ? "Bust" : spel.typ === "klockan" ? `+${r.tur.summa}` : summa(pilar());
 
     const forra = spel.turer.at(-2);
     $("forra").hidden = !forra;
     $("angra").disabled = pilar().length > 0;
-    if (forra) $("forratext").textContent = `Förra: ${summa(forra)}`;
+    if (forra) $("forratext").textContent = spel.typ === "klockan" ? "Förra turen" : `Förra: ${summa(forra)}`;
     document.querySelectorAll(".forrapil").forEach((knapp, i) => {
         knapp.textContent = forra?.[i]?.traff.namn ?? "–";
         knapp.disabled = !forra || i > forra.length;
     });
 }
 
-// Bust och vinst ska synas tydligt.
-function handelse({ spelare, aktiv, tur, vinnare }) {
-    if (vinnare !== null) return `${spelare[vinnare].namn} vann matchen!`;
-    if (tur.vannLeg) return `${spelare[aktiv].namn} vann leget!`;
-    return tur.bust ? "Bust! Turen räknas inte." : "";
+// Alla kastar en pil var mot bull. Den som är närmast börjar.
+function uppdateraBull(siktar) {
+    const r = raknaBull(spel);
+    visaBull($("stallning"), spel, r, pil => !pil.rattad && otydlig(pil), i => {
+        vald = null;
+        const tur = r.pilar[i] ? spel.turer.find(t => t.includes(r.pilar[i])) : pilar();
+        oppnaTangentbord(tur, 0, `Vad träffade ${spel.spelare[i]}?`);
+    });
+    const text = bulltext(spel, r), nytt = status === REDO ? "" : status;
+    visaStatus(siktar, r.ordning || !nytt ? text : "", siktaNy ? [nytt] : [nytt, text]);
+    $("nasta").textContent = "Starta spelet";
+    $("nasta").hidden = siktar || !r.ordning;
+    $("hoppaover").hidden = siktar || r.ordning !== null;
 }
 
-function utgangstips({ spelare, aktiv, tur }) {
-    if (!arX01(spel) || tur.slut) return "";
-    const vag = utgang(spelare[aktiv].kvar, 3 - pilar().length, spel.ut);
-    return vag ? `Gå ut: ${vag.join(" ")}` : "";
+// viktigt visas stort. Annars visas de andra texterna.
+function visaStatus(siktar, viktigt, texter) {
+    $("status").textContent = siktar ? "Tryck där spetsen sitter, eller ta bort pilen."
+        : viktigt || texter.filter(Boolean).join(" ");
+    $("status").classList.toggle("stor", !siktar && viktigt !== "");
 }
 
 const namn = lista => lista.map(p => (p.satt ?? traff(p.x, p.y)).namn);
@@ -206,7 +225,7 @@ function ritaOverlagg() {
         for (const p of punkter) ritaSikte(ctx, p, "#ffd60a", px);
     }
     if (lage !== "poang" || !spel) return;
-    for (const pil of pilar()) {
+    for (const pil of match.synliga) {
         if (pil.x !== undefined) ritaSikte(ctx, transformera(tavlaTillBild, pil), pil === vald ? "#fff" : "#ff4fd8", px);
     }
 }
@@ -283,18 +302,20 @@ overlagg.addEventListener("pointerdown", h => {
 
     let punkt;
     if (lage === "poang") {
-        const satta = pilar().filter(pil => pil.x !== undefined).map(pil => ({ ...transformera(tavlaTillBild, pil), pil }));
+        if (!spel) return;
+        const satta = match.synliga.filter(pil => pil.x !== undefined).map(pil => ({ ...transformera(tavlaTillBild, pil), pil }));
         if (vald) {
             punkt = { ...p, pil: vald };
-        } else if ((punkt = nara(satta))) {
+        } else if (!siktaNy && (punkt = nara(satta))) {
             vald = punkt.pil;
-        } else if (pilar().length < 3) {
+        } else if (arBull(spel) ? !raknaBull(spel).ordning : pilar().length < 3) {
             vald = {};
             punkt = { ...p, pil: vald };
             pilar().push(vald);
         } else {
             return;
         }
+        siktaNy = false;
     } else {
         if ((punkt = nara(punkter))) {
             // Punkten flyttas i stället för att en ny sätts.
@@ -363,19 +384,18 @@ $("klar").addEventListener("click", () => {
     }
     status = "Vänta, läser in den tomma tavlan …";
     match.vakt = vakt;
-    if (!spel) {
-        spel = nyttSpel({ typ: "fritt", spelare: ["Spelare 1"] });
-        oppnaSpelval();
-    }
     match.borja(spel);
     uppdatera();
+    if (!spel || arSlut()) oppnaMeny();         // kalibrerade utan att ha valt ett spel
 });
-$("omkalibrera").addEventListener("click", () => {
+$("omkalibrera").addEventListener("click", kalibreraOm);
+function kalibreraOm() {
     lage = "kalibrera";
     vakt = null;
     vald = null;
+    $("mer").open = false;
     uppdatera();
-});
+}
 $("tomtavla").addEventListener("click", () => {
     vakt.borjaOm();
     status = "Vänta, läser in den tomma tavlan …";
@@ -383,11 +403,15 @@ $("tomtavla").addEventListener("click", () => {
     uppdatera();
 });
 $("nasta").addEventListener("click", () => {
+    if (arBull(spel)) return borjaEfterBull();
+    if (arSlut()) return visaSlut();
     match.nasta();
     vald = null;
-    status = vakt.pilar.length ? "Dra ut pilarna." : "Redo. Kasta!";
+    status = redoText();
     uppdatera();
 });
+$("hoppaover").addEventListener("click", borjaEfterBull);
+const redoText = () => vakt?.pilar.length ? "Dra ut pilarna." : REDO;
 $("angra").addEventListener("click", () => {
     backa(spel);
     status = "Tillbaka till förra turen. Tryck på en pil för att ändra den.";
@@ -434,11 +458,12 @@ const valjMultipel = m => {
 for (const knapp of $("multipel").children) knapp.addEventListener("click", () => valjMultipel(Number(knapp.dataset.m)));
 
 // Öppnas för pil nummer i i en tur. Finns den inte läggs en ny till när man väljer poäng.
-function oppnaTangentbord(tur, i) {
+function oppnaTangentbord(tur, i, rubrik) {
+    siktaNy = false;
     rattas = { tur, pil: tur[i] ?? {} };
     const { traff: nu } = rattas.pil;
-    $("tangenttitel").textContent = nu ? `Pil ${i + 1}: ${nu.namn}. Vad ska det vara?` : `Vad träffade pil ${i + 1}?`;
-    $("sikta").hidden = tur !== pilar();
+    $("tangenttitel").textContent = rubrik ?? (nu ? `Pil ${i + 1}: ${nu.namn}. Vad ska det vara?` : `Vad träffade pil ${i + 1}?`);
+    $("sikta").hidden = !arBull(spel) && tur !== pilar();
     $("tabortpil").hidden = !nu;
     valjMultipel(nu && nu.sektor !== 25 ? Math.max(1, nu.multipel) : 1);
     tangentbord.showModal();
@@ -454,7 +479,8 @@ $("sikta").addEventListener("click", () => {
     tangentbord.close();
     // En pil som inte finns än läggs till när man trycker i bilden.
     vald = rattas.tur.includes(rattas.pil) ? rattas.pil : null;
-    if (!vald) status = "Tryck där spetsen sitter.";
+    siktaNy = !vald;
+    if (siktaNy) status = "Tryck där spetsen sitter.";
     uppdatera();
 });
 $("tabortpil").addEventListener("click", () => {
@@ -466,59 +492,90 @@ $("stang").addEventListener("click", () => tangentbord.close());
 // Vad trodde appen innan användaren rättade? Det skrivs i testbildens filnamn.
 const minnsProgrammet = pil => { pil.program ??= pil.traff?.namn ?? "ingen"; };
 
-// --- Nytt spel ---
+// --- Menyn och spelets början och slut ---
 
-const spelval = $("spelval");
-for (const [typ, text] of Object.entries(speltyper)) {
-    const rad = document.createElement("label"), val = document.createElement("input"), ruta = document.createElement("span");
-    Object.assign(val, { type: "radio", name: "typ", value: typ });
-    ruta.textContent = text;
-    rad.append(val, ruta);
-    $("typval").append(rad);
-}
-const visaRattVal = () => {
-    const typ = spelval.querySelector("[name=typ]:checked")?.value;
-    $("utval").hidden = !arX01({ typ });
-    $("legval").hidden = typ === "fritt";
-};
-$("typval").addEventListener("change", visaRattVal);
+const arSlut = () => spel !== null && !arBull(spel) && rakna(spel).vinnare !== null;
 
-function visaNamn(lista) {
-    $("namnlista").replaceChildren(...lista.map((namn, i) => Object.assign(document.createElement("input"), {
-        value: namn, placeholder: `Spelare ${i + 1}`, maxLength: 16, ariaLabel: `Spelare ${i + 1}`, autocomplete: "off",
-    })));
-    $("fler").disabled = lista.length >= 8;
-    $("farre").disabled = lista.length <= 1;
-}
-const inskrivna = () => [...$("namnlista").children].map(f => f.value);
-$("fler").addEventListener("click", () => visaNamn([...inskrivna(), ""]));
-$("farre").addEventListener("click", () => visaNamn(inskrivna().slice(0, -1)));
+const meny = new Meny({
+    pagaende() {
+        if (!spel || arSlut()) return null;
+        const { typ, spelare } = arBull(spel) ? spel.val : spel;
+        return `${speltyp(typ).namn} · ${spelare.join(", ")}`;
+    },
+    starta: borjaSpel,
+    fortsatt: tillTavlan,
+    async kalibrera() {
+        if (await tillTavlan() && lage === "poang") kalibreraOm();
+    },
+});
 
-// Fyller i samma val som förra gången.
-function oppnaSpelval() {
-    if (spelval.open) return;
-    const forut = JSON.parse(localStorage.getItem("dart.spelval")) ?? { typ: "501", ut: "dubbel", leg: 1, spelare: [""] };
-    for (const id of ["typ", "ut", "leg"]) spelval.querySelector(`[name=${id}][value="${forut[id]}"]`).checked = true;
-    visaNamn(forut.spelare);
-    visaRattVal();
-    spelval.returnValue = "";
-    spelval.showModal();
+function oppnaMeny() {
+    match.paus = true;              // övningskast medan man väljer ska inte hamna i spelet
+    vald = null;
+    if (spel) sparaSpel();
+    meny.visa("huvudmeny");
 }
-$("nyttspel").addEventListener("click", oppnaSpelval);
-spelval.addEventListener("close", () => {
-    if (spelval.returnValue !== "starta") return;
-    const varde = id => spelval.querySelector(`[name=${id}]:checked`).value;
-    const val = {
-        typ: varde("typ"), ut: varde("ut"), leg: varde("typ") === "fritt" ? 1 : Number(varde("leg")),
-        spelare: inskrivna().map(n => n.trim()),
-    };
-    localStorage.setItem("dart.spelval", JSON.stringify(val));
-    spel = nyttSpel({ ...val, spelare: val.spelare.map((n, i) => n || `Spelare ${i + 1}`) });
+$("tillmeny").addEventListener("click", oppnaMeny);
+
+// Stänger menyn och visar kameran. Ger false om kameran inte gick att starta.
+async function tillTavlan() {
+    if (!kamera.spar || kamera.spar.readyState === "ended") {
+        if (!await startaKamera()) return false;
+    }
+    meny.stang();
+    match.fortsatt();
+    uppdatera();
+    return true;
+}
+
+function borjaSpel({ bull, ...val }) {
+    bytSpel(bull ? nyttBullkast(val) : nyttSpel(val));
+    return tillTavlan();
+}
+
+function borjaEfterBull() {
+    const { val } = spel, { ordning } = raknaBull(spel);
+    bytSpel(nyttSpel({ ...val, spelare: ordning ? ordning.map(i => val.spelare[i]) : val.spelare }));
+    if (ordning) status = `${spel.spelare[0]} börjar. ${status}`;
+    uppdatera();
+}
+
+function bytSpel(nytt) {
+    spel = nytt;
     match.borja(spel);
     vald = null;
-    status = vakt?.pilar.length ? "Dra ut pilarna." : "Redo. Kasta!";
+    status = redoText();
+    sparaSpel();
+}
+
+const slut = $("slut");
+function visaSlut() {
+    if (slut.open || meny.oppen) return;
+    if (tangentbord.open) tangentbord.close();
+    const r = rakna(spel);
+    $("sluttitel").textContent = handelse(spel, r);
+    $("slutlista").replaceChildren(...slutresultat(spel, r).map(({ namn, text }) => {
+        const rad = document.createElement("li");
+        for (const t of [namn, text]) rad.append(Object.assign(document.createElement("span"), { textContent: t }));
+        return rad;
+    }));
+    slut.showModal();
+}
+$("spelaigen").addEventListener("click", () => {
+    slut.close();
+    borjaSpel(meny.spel);
+});
+$("slutmeny").addEventListener("click", () => {
+    slut.close();
+    oppnaMeny();
+});
+$("rattaslut").addEventListener("click", () => {
+    slut.close();
+    if (!pilar().length) backa(spel);       // vinsten kom i turen innan
+    status = "Tryck på pilen som blev fel.";
     uppdatera();
 });
+
 $("borjaom").addEventListener("click", () => {
     punkter = [];
     raknaOmHomografi();
@@ -556,24 +613,24 @@ function tittaEnGang() {
 titta();
 
 function hantera(svar, ms) {
-    const nya = match.hantera(svar), { vinnare } = rakna(spel);
+    const nya = match.hantera(svar);
     if (svar.typ === "pilar") {
         const tid = ms ? ` på ${(ms / 1000).toFixed(1).replace(".", ",")} s` : "";
-        status = nya.some(p => p.utanfor) ? "Miss: pilen sitter utanför poängen." : nya.length
+        status = arBull(spel) ? "" : nya.some(p => p.utanfor) ? "Miss: pilen sitter utanför poängen." : nya.length
             ? namn(nya).join(" och ") + tid + (nya.some(osaker) ? ". Osäker, kontrollera." : ".")
             : svar.pilar.length && pilar().length >= 3 ? "Dra ut pilarna för att börja nästa tur." : "";
     }
     if (svar.typ === "tomt") {
         vald = null;
-        if (vinnare !== null) oppnaSpelval();
+        if (arSlut()) visaSlut();
     }
     if (svar.typ === "lar" || (svar.typ === "pilar" && (!lampanSaker() || nya.some(otydlig)))) larKannaLjuset();
 
     status = {
-        redo: "Redo. Kasta!",
+        redo: REDO,
         lar: "Räknar ut var lampan sitter …",
-        tillbaka: "Redo. Kasta!",
-        tomt: "Redo. Kasta!",
+        tillbaka: REDO,
+        tomt: REDO,
         drarUt: "Pilarna dras ut …",
         skymd: "Något är i vägen för tavlan.",
         tappad: "Ser inte tavlan. Kalibrera om ifall mobilen har flyttats.",
@@ -584,6 +641,8 @@ function hantera(svar, ms) {
     if (svar.typ !== "rorelse" && svar.typ !== "tappad") {
         flyttaPunkter(vakt.H);
     }
+    // Alla har kastat mot bull och pilarna är utdragna: nu börjar spelet.
+    if (svar.typ === "tomt" && !match.paus && arBull(spel) && raknaBull(spel).ordning) borjaEfterBull();
     if (svar.typ !== "rorelse") uppdatera();
 }
 
@@ -698,28 +757,31 @@ function visaMeddelande(text) {
 
 // --- Kameran ---
 
+// Ger true om det gick bra. Annars visas menyn med ett meddelande.
 async function startaKamera(deviceId) {
-    $("startknapp").disabled = $("kameraval").disabled = $("zoom").disabled = true;
+    meny.upptagen = $("kameraval").disabled = $("zoom").disabled = true;
     try {
         if (!navigator.mediaDevices) throw new DOMException("", "SecurityError");
         await kamera.starta(deviceId);
-        $("start").hidden = true;
         $("panel").hidden = false;
         await visaKamerainstallningar();
         lasKalibrering();
         hallSkarmenTand();
+        return true;
     } catch (fel) {
         console.error(fel);
-        $("start").hidden = false;
+        vakt = null;
         $("panel").hidden = true;
+        oppnaMeny();
         visaMeddelande({
             NotAllowedError: "Kameran är blockerad. Tillåt kameran för sidan i webbläsaren.",
             NotFoundError: "Hittar ingen kamera.",
             NotReadableError: "Kameran används av en annan app. Stäng den och försök igen.",
             SecurityError: "Kameran kräver att sidan öppnas med https.",
         }[fel.name] ?? `Kameran kunde inte startas (${fel.name}).`);
+        return false;
     } finally {
-        $("startknapp").disabled = $("kameraval").disabled = $("zoom").disabled = false;
+        meny.upptagen = $("kameraval").disabled = $("zoom").disabled = false;
     }
 }
 
@@ -743,7 +805,6 @@ function visaZoom() {
     $("zoomtext").textContent = Number($("zoom").value).toFixed(1) + "×";
 }
 
-$("startknapp").addEventListener("click", () => startaKamera());
 $("kameraval").addEventListener("change", h => startaKamera(h.target.value));
 $("zoom").addEventListener("input", visaZoom);
 $("zoom").addEventListener("change", async () => {
@@ -785,3 +846,5 @@ document.addEventListener("visibilitychange", () => {
         hallSkarmenTand();
     }
 });
+
+meny.visa("huvudmeny");

@@ -2,22 +2,22 @@
 
 Webbapp som ska räkna dartpoäng med mobilens kamera. All bildbehandling sker i mobilen.
 
-**Version 5:** bara pilar som sitter i tavlan räknas, och appen hittar själv tillbaka om något blir
-fel. Sedan tidigare: riktiga spel (501, 301, 701, Cricket och fri träning), enkel- och dubbel-out,
-flera spelare och leg, och tangentbord för att rätta poäng.
+**Version 6:** en huvudmeny, två nya spel (Around the Clock och Killer) och kast närmast bull om vem
+som börjar. Sedan tidigare: 501, 301, 701, Cricket och fri träning, enkel- och dubbel-out, flera
+spelare och leg, och tangentbord för att rätta poäng.
 Senare: ljud och poängtavla på annan skärm.
 
 ## Spela
 
-1. Ställ upp mobilen, starta kameran och kalibrera med **tom tavla**. Det räcker att punkterna
-   hamnar ungefär rätt: när den fjärde är satt letar appen upp trådarna och flyttar linjerna dit.
-   Tryck på **Klar**.
-2. Välj spel, enkel- eller dubbel-out, antal leg och spelare. Tryck på **Starta**. Spelet sparas,
-   så det finns kvar om sidan laddas om.
+1. Tryck på **Spela** i huvudmenyn och välj spel. Ställ in spelare, leg eller liv, och vem som
+   börjar. Tryck på **Starta spelet**.
+2. Ställ upp mobilen och kalibrera med **tom tavla**. Det räcker att punkterna hamnar ungefär rätt:
+   när den fjärde är satt letar appen upp trådarna och flyttar linjerna dit. Tryck på **Klar**.
 3. Vänta på "Redo. Kasta!". Poängen visas när pilen sitter och bilden är stilla.
    Efter allra första pilen räknar appen ut var lampan sitter, så
    vänta på poängen innan du kastar nästa. Läget sparas och blir säkrare under de första kasten.
 4. Dra ut pilarna. När tavlan är tom är det nästa spelares tur. Annars finns **Nästa**.
+5. **Meny** pausar spelet. Det sparas, så **Fortsätt spelet** finns kvar även om sidan laddas om.
 
 **Fel poäng?** Tryck på pilens ruta och välj rätt poäng på tangentbordet, eller **Sikta i bilden**
 och tryck där spetsen sitter. Förra turens pilar går också att ändra, och allt räknas om.
@@ -26,6 +26,20 @@ Ett **?** betyder att appen är osäker: spetsen är skymd eller sitter precis v
 **Miss:** sitter en pil i den svarta kanten utanför poängen blir det en miss efter ett par sekunder.
 Syns ingen pil händer ingenting, hur länge du än väntar. En pil som studsar eller missar hela
 tavlan matar du in själv: tryck på den tomma rutan och välj **Miss**.
+
+## De två nya spelen
+
+**Around the Clock:** träffa 1, 2, 3 och så vidare till 20, sedan 25 och sist bullseye. Enkel, dubbel
+och trippel räknas lika, och varje pil tar dig högst ett steg. Mitten av bullen duger också som 25.
+
+**Killer:** den första måste få över 21 på tre pilar. Nästa måste få över det den första fick, och så
+vidare. Den som inte klarar det förlorar ett liv, och nästa spelare börjar om från 21. Lika räcker
+inte. Sist kvar med liv vinner. (Det finns ett annat spel med samma namn, där man siktar på
+varandras dubblar. Den här varianten kallas ibland Knockout eller Overs.)
+
+**Närmast bull:** alla kastar en pil var, och appen mäter avståndet till mitten. Närmast börjar, och
+resten kastar i ordning efter avstånd. Skiljer det mindre än 3 mm, eller sitter två i bullseye,
+kastar de om. Pilarna får sitta kvar eller dras ut mellan kasten. Spelet börjar när tavlan är tom.
 
 ## Så håller appen sig i fas
 
@@ -92,10 +106,12 @@ När du laddar upp en ny version kan mobilen visa den gamla i upp till ungefär 
 | `ljus.js` | Räknar ut var lampan sitter, i en egen tråd så att sidan inte fryser. |
 | `pilvakt.js` | Avgör när något har hänt: ny pil, pilar som dras ut eller något i vägen. |
 | `match.js` | Håller ihop spelet med pilarna som sitter i tavlan. |
-| `spel.js` | Spelreglerna: 501, Cricket, bust, leg och förslag på utgång. |
-| `stallning.js` | Ritar ställningen. |
+| `spel.js` | Listan med spel och deras regler, och förslag på utgång. |
+| `bull.js` | Kast närmast bull: vem börjar? |
+| `meny.js` | Huvudmenyn, listan med spel och valen inför ett spel. |
+| `stallning.js` | Ritar ställningen och skriver texterna om vad som händer. |
 | `app.js` | Kopplar ihop allt med skärmen, knapparna och fingret. |
-| `test.js`, `test-spel.js`, `test-match.js` | Testar matematiken, spelreglerna och turerna. Kör `node --test`. |
+| `test.js`, `test-spel.js`, `test-match.js`, `test-bull.js` | Testar matematiken, spelreglerna, turerna och bullkasten. Kör `node --test`. |
 | `test-bilder.js` | Testar detekteringen på foton i `testbilder/`, som bara finns lokalt. |
 
 Testbildernas filnamn innehåller kalibreringen: `_kal_x-y_x-y_x-y_x-y` är de fyra
