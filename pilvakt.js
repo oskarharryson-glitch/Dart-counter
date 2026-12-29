@@ -1,5 +1,5 @@
 // Vaktar tavlan: märker när något rör sig, väntar tills det är stilla och avgör sedan om
-// det kom en ny pil eller om pilarna drogs ut.
+// det kom en ny pil, om pilen studsade eller om pilarna drogs ut.
 //
 // Varje bild rätas upp innan den jämförs. Därför gör det inget att tavlan gungar lite efter
 // ett kast. Det mesta görs på en liten bild, som går fort. Den stora hämtas bara när något
@@ -21,6 +21,12 @@ const MYCKET_TYDLIG = 0.9;  // krävs av flera pilar på en gång, för det är 
 const FORKLARAT_LITE = 0.55;    // räcker för en ensam, mycket tydlig pil
 const FORSOK = 3;           // så många gånger tittar vi på en otydlig pil
 const TALAMOD = 20;         // och så många gånger på något som inte liknar en pil
+// En pil som studsar syns bara en kort stund. En hand är större och stannar längre.
+const STUDS_MINST = 60;     // rutor i den lilla bilden, alltså 240 mm²
+const STUDS_STORST = 900;    // en pil är 100-400 rutor, en snabb arm över 1100
+const STUDS_TID = 800;      // ms
+const LUGNT = 700;          // ms. Så länge måste det ha varit lugnt innan pilen kom.
+const EFTER_TOMT = 3000;    // ms. Den som har hämtat pilarna måste hinna gå därifrån.
 const SAMST = 0.4;          // sämre än så litar vi inte på det uträknade ljuset
 
 // Den lilla raka bilden: 2 mm per ruta.
@@ -43,6 +49,7 @@ export class Pilvakt {
         this.minnen = [];               // de senaste kasten, att lära sig ljuset av
         this.forra = null;              // förra lilla raka bilden
         this.rorelseTid = 0;
+        this.lugntFran = 0;             // från den här tiden kan en studs räknas
         this.borta = 0;                 // så många bilder i rad som tavlan inte har synts
         this.borjaOm();
     }
@@ -56,7 +63,11 @@ export class Pilvakt {
         this.ytaPilar = 0;              // så mycket skiljer sig den lilla bilden från den tomma
         this.stilla = 0;
         this.oklart = 0;
+        this.passage = null;            // det som just nu rör sig framför tavlan
     }
+
+    // Sitter det inga pilar i tavlan?
+    get arTomNu() { return !this.ytaPilar; }
 
     // Kallas många gånger i sekunden. liten är en förminskad kamerabild och hamtaBild()
     // ger den stora. Ger { typ, ... } när något har hänt, annars null.
@@ -65,6 +76,7 @@ export class Pilvakt {
         if (!H) {
             this.stilla = 0;
             this.rorelseTid = tid;
+            this.passerar(Infinity, tid);
             return { typ: ++this.borta < 25 ? "rorelse" : "tappad" };
         }
         this.borta = 0;
@@ -72,9 +84,12 @@ export class Pilvakt {
         this.forra = { nu, H };
         const ror = !forra || skillnad(forra.nu, nu) > 25;
 
+        const nyYta = this.litenSenast ? skillnad(this.litenSenast, nu) : 0;
+        if (nyYta > STUDS_MINST) this.passerar(nyYta, tid);
+
         // Ser tavlan ut som när den var tom? Då behöver vi inte vänta på att den hänger stilla.
-        if (this.ytaPilar && skillnad(this.litenTom, nu) < TOM_YTA / RUTA && this.arTom(hamtaBild(), nu)) {
-            return { typ: "tomt" };
+        if (this.ytaPilar && skillnad(this.litenTom, nu) < TOM_YTA / RUTA && this.arTom(hamtaBild(), nu, tid)) {
+            return this.tomSvar;
         }
         if (ror) {
             this.stilla = 0;
@@ -85,17 +100,37 @@ export class Pilvakt {
         if (this.foljer && avstand(forra.H, H, liten.width / this.bildbredd) > SVAJ) return null;
         if (++this.stilla < STILLA) return null;
 
+        // Något liknade en pil, men allt ser ut som förut. Då studsade den.
+        if (this.passage && nyYta <= STUDS_MINST) {
+            const studs = this.liknarPil();
+            this.passage = null;
+            this.lugntFran = Math.max(this.lugntFran, this.rorelseTid);
+            if (studs) return { typ: "studs", tid: tid - this.rorelseTid };
+        }
+
         // Räkna ut det tunga som nästa kast behöver nu, medan inget händer.
         if (this.tom && this.kast.length && !this.kartaPilar) this.kartaPilar = jamfor(this.tom, this.senast);
 
         // Är något i vägen? Titta mer sällan, så att mobilen inte blir varm.
         if (this.oklart && this.stilla % 3) return null;
         // Titta ändå på den stora bilden ibland, ifall något litet missades.
-        const nytt = !this.litenSenast || skillnad(this.litenSenast, nu) > LITEN_YTA / RUTA / 2;
+        const nytt = !this.litenSenast || nyYta > LITEN_YTA / RUTA / 2;
         if (!nytt && this.stilla % 40) return null;
-        if (this.litenSenast && skillnad(this.litenSenast, nu) > STOR_YTA / RUTA) return { typ: "skymd" };
-        const svar = this.analysera(hamtaBild(), nu);
+        if (nyYta > STOR_YTA / RUTA) return { typ: "skymd" };
+        const svar = this.analysera(hamtaBild(), nu, tid);
         return svar && { ...svar, tid: tid - this.rorelseTid };
+    }
+
+    // Kom ihåg hur stort det som rör sig är, och hur länge det har synts.
+    passerar(yta, tid) {
+        this.passage ??= { start: tid, lugnt: tid - this.lugntFran > LUGNT, storst: 0 };
+        this.passage.storst = Math.max(this.passage.storst, yta);
+        this.passage.slut = tid;
+    }
+
+    liknarPil() {
+        const p = this.passage;
+        return p !== null && p.lugnt && p.storst < STUDS_STORST && p.slut - p.start < STUDS_TID;
     }
 
     // Var är tavlan i den lilla bilden? Ger homografin (mm -> den lilla bildens pixlar).
@@ -115,20 +150,25 @@ export class Pilvakt {
     }
 
     // Alla pilar är borta om bilden är nästan likadan som den tomma tavlan.
-    arTom(bild, liten) {
+    arTom(bild, liten, tid) {
         const nu = this.rata(bild);
-        return nu !== null && this.provaTom(nu, liten);
+        return nu !== null && this.provaTom(nu, liten, tid);
     }
 
-    provaTom(nu, liten) {
+    provaTom(nu, liten, tid) {
         if (andradYta(jamfor(this.tom, nu)) > TOM_YTA) return false;
+        // Försvann den enda pilen utan att någon hand syntes har den ramlat ut.
+        const pilar = this.kast.flatMap(k => k.pilar);
+        const foll = pilar.length === 1 && this.liknarPil();
+        this.tomSvar = foll ? { typ: "foll", pil: pilar[0] } : { typ: "tomt" };
+        this.lugntFran = tid + (foll ? 0 : EFTER_TOMT - LUGNT);
         this.borjaOm();
         this.tom = this.senast = nu;                    // nya hål i tavlan räknas in
         this.litenTom = this.litenSenast = liten;
         return true;
     }
 
-    analysera(bild, liten) {
+    analysera(bild, liten, tid) {
         const nu = this.rata(bild);
         if (!nu) return null;
         if (!this.tom) {
@@ -145,6 +185,8 @@ export class Pilvakt {
             this.senast = nu;
             this.litenSenast = liten;
             this.oklart = 0;
+            this.passage = null;
+            this.lugntFran = tid;
         };
         if (yta < LITEN_YTA) {
             spara();                                    // ljuset kan ändras långsamt
@@ -153,10 +195,16 @@ export class Pilvakt {
         }
         // Är tavlan mer lik den tomma än förut? Då har någon dragit ut en pil.
         if (ytaPilar < forut * 0.85) {
-            if (this.provaTom(nu, liten)) return { typ: "tomt" };
+            if (this.provaTom(nu, liten, tid)) return this.tomSvar;
+            const foll = this.liknarPil() && this.saknad(jamfor(this.tom, nu));
             spara();
             this.ytaPilar = ytaPilar;
             this.kartaPilar = null;
+            if (foll) {
+                this.kast = this.kast.filter(k => k !== foll);
+                return { typ: "foll", pil: foll.pilar[0] };
+            }
+            this.lugntFran = tid + EFTER_TOMT - LUGNT;
             return { typ: "drarUt" };
         }
 
@@ -179,6 +227,19 @@ export class Pilvakt {
         this.kast.push(kast);
         this.minnen = [...this.minnen, kast].slice(-ANTAL_MINNEN);
         return this.ljus ? { typ: "pilar", pilar: kast.pilar } : { typ: "lar" };
+    }
+
+    // Vilken pil är borta? Den vars område ser ut som på den tomma tavlan igen.
+    saknad(nu) {
+        return this.kast.find(({ karta, pilar }) => {
+            if (pilar.length !== 1) return false;
+            let antal = 0, borta = 0;
+            for (let i = 0; i < karta.length; i++) if (karta[i] % 3) {
+                antal++;
+                if (nu[i] % 3 === 0) borta++;
+            }
+            return borta > antal * 0.7;
+        });
     }
 
     // Är det en pil, eller kanske en hand?

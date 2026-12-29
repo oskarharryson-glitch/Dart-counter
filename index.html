@@ -30,34 +30,95 @@
         </div>
 
         <div id="resultat" hidden>
-            <p id="status" aria-live="polite"></p>
+            <div id="stallning"></div>
             <div id="runda">
                 <button class="pil"></button>
                 <button class="pil"></button>
                 <button class="pil"></button>
                 <strong id="summa" aria-label="Rundans poäng"></strong>
             </div>
-            <p id="forra"></p>
+            <p id="status" aria-live="polite"></p>
+            <div id="forra" hidden>
+                <span id="forratext"></span>
+                <button class="forrapil"></button>
+                <button class="forrapil"></button>
+                <button class="forrapil"></button>
+                <button id="angra">Ångra</button>
+            </div>
         </div>
 
         <div class="knappar">
             <button id="klar" class="viktig">Klar</button>
-            <button id="nyrunda">Ny runda</button>
-            <button id="tabort">Ta bort pilen</button>
-            <button id="omkalibrera">Kalibrera</button>
             <button id="borjaom">Börja om</button>
-            <button id="spara">Spara testbild</button>
-            <button id="dela" hidden></button>
+            <button id="tabort">Ta bort pilen</button>
+            <button id="nasta" class="viktig">Nästa</button>
+            <button id="nyttspel">Nytt spel</button>
         </div>
 
-        <div class="installningar">
-            <label>Kamera <select id="kameraval"></select></label>
-            <label id="zoomrad">
-                <span>Zoom <output id="zoomtext"></output></span>
-                <input id="zoom" type="range">
-            </label>
-        </div>
+        <details id="mer">
+            <summary>Mer</summary>
+            <div class="knappar">
+                <button id="omkalibrera">Kalibrera</button>
+                <button id="tomtavla">Tavlan är tom nu</button>
+                <button id="spara">Spara testbild</button>
+                <button id="dela" hidden></button>
+            </div>
+            <div class="installningar">
+                <label>Kamera <select id="kameraval"></select></label>
+                <label id="zoomrad">
+                    <span>Zoom <output id="zoomtext"></output></span>
+                    <input id="zoom" type="range">
+                </label>
+            </div>
+        </details>
     </section>
+
+    <!-- Tangentbordet där man rättar en pil. Knapparna för 1-20 skapas i app.js. -->
+    <dialog id="tangentbord" aria-labelledby="tangenttitel">
+        <h2 id="tangenttitel"></h2>
+        <div id="multipel" class="val">
+            <button data-m="1">Enkel</button>
+            <button data-m="2">Dubbel</button>
+            <button data-m="3">Trippel</button>
+        </div>
+        <div id="tangenter"></div>
+        <div class="knappar">
+            <button id="sikta">Sikta i bilden</button>
+            <button id="tabortpil">Ta bort</button>
+            <button id="stang">Stäng</button>
+        </div>
+    </dialog>
+
+    <dialog id="spelval" aria-labelledby="spelvaltitel">
+        <form method="dialog">
+            <h2 id="spelvaltitel">Nytt spel</h2>
+            <fieldset id="typval" class="val"><legend>Spel</legend></fieldset>
+            <fieldset id="utval" class="val">
+                <legend>Avsluta med</legend>
+                <label><input type="radio" name="ut" value="enkel"><span>Enkel-out</span></label>
+                <label><input type="radio" name="ut" value="dubbel"><span>Dubbel-out</span></label>
+            </fieldset>
+            <fieldset id="legval" class="val">
+                <legend>Först till antal leg</legend>
+                <label><input type="radio" name="leg" value="1"><span>1</span></label>
+                <label><input type="radio" name="leg" value="2"><span>2</span></label>
+                <label><input type="radio" name="leg" value="3"><span>3</span></label>
+                <label><input type="radio" name="leg" value="5"><span>5</span></label>
+            </fieldset>
+            <fieldset>
+                <legend>Spelare</legend>
+                <div id="namnlista"></div>
+                <div class="knappar">
+                    <button type="button" id="fler">Lägg till</button>
+                    <button type="button" id="farre">Ta bort</button>
+                </div>
+            </fieldset>
+            <div class="knappar">
+                <button value="starta" class="viktig">Starta</button>
+                <button value="avbryt" formnovalidate>Avbryt</button>
+            </div>
+        </form>
+    </dialog>
 
     <p id="meddelande" role="status" hidden></p>
 </body>

@@ -2,22 +2,30 @@
 
 Webbapp som ska räkna dartpoäng med mobilens kamera. All bildbehandling sker i mobilen.
 
-**Version 3:** kalibrering som rättar sig själv, automatisk pildetektering, ny runda när pilarna dras ut,
-rättning för hand och testbilder. Senare: 501, ljud och poängtavla på annan skärm.
+**Version 4:** riktiga spel (501, 301, 701, Cricket och fri träning), enkel- och dubbel-out, flera
+spelare och leg, tangentbord för att rätta poäng och upptäckt av pilar som studsar.
+Senare: ljud och poängtavla på annan skärm.
 
 ## Spela
 
 1. Ställ upp mobilen, starta kameran och kalibrera med **tom tavla**. Det räcker att punkterna
    hamnar ungefär rätt: när den fjärde är satt letar appen upp trådarna och flyttar linjerna dit.
    Tryck på **Klar**.
-2. Vänta på "Redo. Kasta!". Poängen visas när pilen sitter och bilden är stilla.
+2. Välj spel, enkel- eller dubbel-out, antal leg och spelare. Tryck på **Starta**. Spelet sparas,
+   så det finns kvar om sidan laddas om.
+3. Vänta på "Redo. Kasta!". Poängen visas när pilen sitter och bilden är stilla.
    Efter allra första pilen räknar appen ut var lampan sitter, så
    vänta på poängen innan du kastar nästa. Läget sparas och blir säkrare under de första kasten.
-3. Fel poäng? Tryck på pilens ruta och sedan där spetsen sitter, eller ta bort pilen.
-   Missades en pil trycker du direkt på spetsen i bilden.
-   Ett **?** efter poängen betyder att spetsen är skymd, svår att se eller
-   sitter precis vid en tråd. Kontrollera den.
-4. Dra ut pilarna. När tavlan är tom börjar nästa runda. Annars finns **Ny runda**.
+4. Dra ut pilarna. När tavlan är tom är det nästa spelares tur. Annars finns **Nästa**.
+
+**Fel poäng?** Tryck på pilens ruta och välj rätt poäng på tangentbordet, eller **Sikta i bilden**
+och tryck där spetsen sitter. Förra turens pilar går också att ändra, och allt räknas om.
+Ett **?** betyder att appen är osäker: spetsen är skymd eller sitter precis vid en tråd.
+
+**Pilar som inte sitter kvar:** rör sig något pilstort snabbt förbi tavlan utan att något sitter
+där efteråt räknas det som en studs, 0 poäng. Ramlar en pil ut under turen blir den också 0.
+En hand räknas inte, för den är större eller stannar längre. Kastar du så att pilen aldrig syns i
+bilden får du själv trycka på den tomma rutan och välja **Miss**.
 
 ## Så hittas spetsen
 
@@ -53,7 +61,8 @@ När du laddar upp en ny version kan mobilen visa den gamla i upp till ungefär 
 2. Prova varje kamera i listan, och zoom under 1× om reglaget finns. Vilka fungerar?
 3. Kalibrera. Följer linjerna trådarna **överallt**, även mitt emellan punkterna?
    Om de bara stämmer vid punkterna förvränger vidvinkeln bilden.
-4. Kasta. Stämmer poängen, och hur lång tid tar det? Skriv upp de pilar som blir fel.
+4. Kasta. Stämmer poängen, och hur lång tid tar det? Rätta de pilar som blir fel **innan** du
+   sparar testbilden. Då står det i filnamnet, till exempel `20fel-T20rätt`.
 5. Spara testbilder utan att röra mobilen mellan dem: tom tavla, en pil, två pilar,
    tre pilar, tom tavla igen. Ta gärna en serie i dåligt ljus också.
 6. Tryck på **Dela testbilder** innan du stänger sidan. Välj OneDrive eller **Spara i Filer**,
@@ -71,11 +80,13 @@ När du laddar upp en ny version kan mobilen visa den gamla i upp till ungefär 
 | `detektering.js` | Bildbehandlingen: rätar upp bilden, jämför före och efter, hittar spetsen. |
 | `pilform.js` | Uppmätta sannolikheter för hur en pil och dess skugga ser ut. |
 | `ljus.js` | Räknar ut var lampan sitter, i en egen tråd så att sidan inte fryser. |
-| `pilvakt.js` | Avgör när något har hänt: ny pil, pilar som dras ut eller något i vägen. |
+| `pilvakt.js` | Avgör när något har hänt: ny pil, studs, pilar som dras ut eller något i vägen. |
+| `spel.js` | Spelreglerna: 501, Cricket, bust, leg och förslag på utgång. |
+| `stallning.js` | Ritar ställningen. |
 | `app.js` | Kopplar ihop allt med skärmen, knapparna och fingret. |
-| `test.js` | Testar matematiken. Kör `node --test`. |
+| `test.js`, `test-spel.js` | Testar matematiken och spelreglerna. Kör `node --test`. |
 | `test-bilder.js` | Testar detekteringen på foton i `testbilder/`, som bara finns lokalt. |
 
 Testbildernas filnamn innehåller kalibreringen: `_kal_x-y_x-y_x-y_x-y` är de fyra
 punkterna i pixlar, i ordningen 20/1, 6/10, 3/19, 11/14. Sedan följer `_pilar_` och det
-appen trodde att pilarna träffade.
+appen trodde att pilarna träffade, eller det du har rättat dem till.

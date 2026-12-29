@@ -54,7 +54,7 @@ export function traff(x, y) {
 
 // Sitter spetsen så nära en tråd att ett litet mätfel ger en annan poäng?
 // Provar åtta punkter runt om, marginal mm bort.
-export function naraTrad(x, y, marginal = 1) {
+export function naraTrad(x, y, marginal = 1.5) {
     const { namn } = traff(x, y);
     return [0, 1, 2, 3, 4, 5, 6, 7].some(i => {
         const v = i * Math.PI / 4;
@@ -65,4 +65,11 @@ export function naraTrad(x, y, marginal = 1) {
 // Bara poängen som ett tal.
 export function poang(x, y) {
     return traff(x, y).poang;
+}
+
+// Samma svar som traff(), men från ett fält: falt(20, 3) är T20, falt(25, 2) är Bull, falt(0) är Miss.
+export function falt(sektor, multipel = 1) {
+    if (!sektor) return { namn: "Miss", sektor: 0, multipel: 0, poang: 0 };
+    const namn = sektor === 25 ? ["", "25", "Bull"][multipel] : ["", "", "D", "T"][multipel] + sektor;
+    return { namn, sektor, multipel, poang: sektor * multipel };
 }

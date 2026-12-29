@@ -23,17 +23,25 @@ const homografi = serie => beraknaHomografi(kalibreringspunkter, serie.kalibreri
 // Låtsas vara kameran: samma bild kommer femton gånger i rad, som när tavlan är stilla.
 // Som i appen räknas lampans läge ut från noll efter de första kasten.
 // Med gunga = true flyttar sig tavlan ett par pixlar från bild till bild.
+// [3, 2] betyder att den nya pilen i bild 3 studsar: den faller och syns bara i två bilder.
+// "hand" är förra bilden med en arm som sträcks in över tavlan och dras tillbaka.
 function spela(serie, { bilder: ordning, lar = 3, gunga }) {
     const bilder = {};
-    for (const nr of ordning) bilder[nr] ??= lasPng(new URL(serie.bilder[nr], mapp));
+    for (const nr of ordning.flatMap(o => Array.isArray(o) ? o[0] : o)) {
+        if (nr !== "hand") bilder[nr] ??= lasPng(new URL(serie.bilder[nr], mapp));
+    }
     const vakt = new Pilvakt(homografi(serie), bilder[ordning[0]]);
     sattRingar(matRingar(bilder[ordning[0]], vakt.H));
     const svar = [];
-    ordning.forEach((nr, i) => {
-        for (let k = 0; k < 15; k++) {
-            const bild = gunga ? flytta(bilder[nr], [0, 2, 4, 5, 4, 2][k % 6], [0, 1, 1, 2, 1, 1][k % 6]) : bilder[nr];
-            const s = vakt.steg(forminska(bild), () => bild, (i * 15 + k) * 60);
-            if (!s || s.typ === "rorelse") continue;
+    let tid = 0;
+    ordning.forEach((post, i) => {
+        const [nr, ganger] = Array.isArray(post) ? post : [post, 15];
+        for (let k = 0; k < ganger; k++) {
+            const fore = bilder[ordning[i - 1]];
+            const bild = nr === "hand" ? medArm(fore, Math.sin((k + 1) / (ganger + 1) * Math.PI))
+                : ganger < 15 ? fallande(fore, bilder[nr], k) : gunga ? flytta(bilder[nr], [0, 2, 4, 5, 4, 2][k % 6], [0, 1, 1, 2, 1, 1][k % 6]) : bilder[nr];
+            const s = vakt.steg(forminska(bild), () => bild, tid += 60);
+            if (!s || s.typ === "rorelse" || (nr === "hand" && s.typ === "skymd")) continue;
             if (s.typ !== "pilar" && s.typ !== "lar") {
                 svar.push(s.typ);
                 continue;
@@ -67,6 +75,28 @@ for (const serie of serier) test(`${serie.namn}: kalibreringen rättar sneda pun
     }
 });
 test("testbilder saknas", { skip: finns }, () => {});
+
+// En hudfärgad arm från höger. hur = 0-1: så långt in den når.
+function medArm({ width: b, height: h, data }, hur) {
+    const ut = new Uint8ClampedArray(data), spets = b * (1 - 0.75 * hur), mitt = h * 0.6;
+    for (let y = mitt - 70 | 0; y < mitt + 70; y++) for (let x = spets | 0; x < b; x++) {
+        if (Math.hypot(Math.min(0, x - spets - 70), y - mitt) < 70) ut.set([205, 150, 120], (y * b + x) * 4);
+    }
+    return { width: b, height: h, data: ut };
+}
+
+// Det som skiljer bilderna åt (pilen) ritas en bit längre ner för varje bild.
+function fallande(fore, efter, k) {
+    const { width: b, height: h, data } = fore, ut = new Uint8ClampedArray(data);
+    const dx = -12 * k, dy = 30 * k + 25 * k * k;
+    const skiljer = i => Math.abs(efter.data[i * 4] - data[i * 4]) + Math.abs(efter.data[i * 4 + 1] - data[i * 4 + 1]) > 60;
+    for (let i = 0; i < b * h; i++) {
+        // Trådarna kan också skilja lite, men de är tunna. Då skiljer inte pixlarna runt om.
+        const x = i % b + dx, y = (i / b | 0) + dy;
+        if ([0, 4, -4, 4 * b, -4 * b].every(d => skiljer(i + d)) && x >= 0 && y < h) ut.set(efter.data.subarray(i * 4, i * 4 + 4), (y * b + x) * 4);
+    }
+    return { width: b, height: h, data: ut };
+}
 
 function flytta({ width, height, data }, dx, dy) {
     const ut = new Uint8ClampedArray(data.length);

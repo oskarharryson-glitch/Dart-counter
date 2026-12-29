@@ -3,7 +3,9 @@
 // Alla punkter sparas i videons pixlar, inte skärmens. Då stämmer de även
 // när skärmen vrids eller panelen ändrar storlek.
 
-import { naraTrad, sattRingar, traff } from "./poang.js";
+import { falt, naraTrad, sattRingar, traff } from "./poang.js";
+import { visaStallning } from "./stallning.js";
+import { arX01, backa, nastaTur, nyttSpel, rakna, speltyper, utgang } from "./spel.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
 import { finjusteraKalibrering, matRingar } from "./kalibrering.js";
 import { kalibreringspunkter, ritaTavla } from "./tavla.js";
@@ -20,9 +22,10 @@ const kamera = new Kamera(video);
 
 let lage = "kalibrera";      // "kalibrera" eller "poang"
 let punkter = [];            // kalibreringspunkterna i bilden, högst fyra
-let pilar = [];              // rundans pilar i mm på tavlan, högst tre
+let spel = lasSpel();        // allt som har kastats (se spel.js)
+let vantaTomt = false;       // turen är bytt, men de gamla pilarna sitter kvar i tavlan
+let rattas = null;           // pilen som tangentbordet är öppet för
 let vald = null;             // pilen som användaren rättar
-let forra = [];              // förra rundans pilar
 let status = "";
 let vakt = null;             // letar efter pilar (se pilvakt.js)
 let larare = null;           // tråden som räknar ut var lampan sitter (se ljus.js)
@@ -31,6 +34,20 @@ let inpassad = false;        // har appen själv hittat trådarna?
 let bildTillTavla = null;    // homografi: pixlar -> mm
 let tavlaTillBild = null;    // homografi: mm -> pixlar
 let drag = null;             // den punkt som fingret håller i just nu
+
+// Turens pilar, högst tre. En pil har sin plats i mm (x, y) och en träff. Har användaren
+// eller appen bestämt träffen utan att veta platsen ligger den i pil.satt.
+const pilar = () => spel.turer.at(-1);
+
+function lasSpel() {
+    try {
+        const sparat = JSON.parse(localStorage.getItem("dart.spel"));
+        if (sparat?.turer?.length) return sparat;
+    } catch (fel) {
+        console.warn("Kunde inte läsa det sparade spelet:", fel);
+    }
+    return null;
+}
 
 function raknaOmHomografi() {
     const giltig = punkter.length === 4 && arGiltigFyrhorning(punkter);
@@ -53,7 +70,6 @@ function lasKalibrering() {
     inpassad = false;
     lage = "kalibrera";
     vakt = null;
-    pilar = [];
     vald = null;
     drag = null;
     lupp.hidden = true;
@@ -102,31 +118,64 @@ function uppdatera() {
     $("kalibrering").hidden = !kalibrerar;
     $("klar").hidden = !kalibrerar;
     $("borjaom").hidden = !kalibrerar;
-    $("omkalibrera").hidden = kalibrerar || vald !== null;
-    $("nyrunda").hidden = kalibrerar || vald !== null;
-    $("tabort").hidden = kalibrerar || vald === null;
+    const siktar = vald !== null;
+    $("nasta").hidden = $("nyttspel").hidden = kalibrerar || siktar;
+    $("tabort").hidden = kalibrerar || !siktar;
+    $("omkalibrera").hidden = $("tomtavla").hidden = kalibrerar;
     $("resultat").hidden = kalibrerar;
     $("klar").disabled = !bildTillTavla;
     $("borjaom").disabled = punkter.length === 0;
     $("instruktion").textContent = instruktion();
 
-    $("status").textContent = vald === null ? status : "Tryck där spetsen sitter, eller ta bort pilen.";
+    if (kalibrerar || !spel) return;
+    for (const pil of pilar()) pil.traff = pil.satt ?? traff(pil.x, pil.y);
+    localStorage.setItem("dart.spel", JSON.stringify(spel));
+    const r = rakna(spel);
+    visaStallning($("stallning"), spel, r);
+
+    const viktigt = siktar ? "" : handelse(r);
+    $("status").textContent = siktar ? "Tryck där spetsen sitter, eller ta bort pilen."
+        : viktigt || [status, utgangstips(r)].filter(Boolean).join(" ");
+    $("status").classList.toggle("stor", viktigt !== "");
     document.querySelectorAll(".pil").forEach((knapp, i) => {
-        const pil = pilar[i];
-        knapp.textContent = pil ? traff(pil.x, pil.y).namn + (osaker(pil) ? " ?" : "") : "–";
-        knapp.disabled = !pil;
+        const pil = pilar()[i];
+        knapp.textContent = pil ? pil.traff.namn + (osaker(pil) ? " ?" : "") : "–";
+        knapp.disabled = i > pilar().length;
+        knapp.classList.toggle("tom", !pil);
+        knapp.classList.toggle("osaker", pil !== undefined && osaker(pil));
         knapp.classList.toggle("vald", pil !== undefined && pil === vald);
+        knapp.ariaLabel = pil ? `Pil ${i + 1}: ${pil.traff.namn}. Tryck för att ändra.` : `Mata in pil ${i + 1}`;
     });
-    $("summa").textContent = summa(pilar);
-    $("forra").textContent = forra.length
-        ? `Förra rundan: ${namn(forra).join(" · ")} = ${summa(forra)}` : "";
+    $("summa").textContent = r.tur.bust ? "Bust" : summa(pilar());
+
+    const forra = spel.turer.at(-2);
+    $("forra").hidden = !forra;
+    $("angra").disabled = pilar().length > 0;
+    if (forra) $("forratext").textContent = `Förra: ${summa(forra)}`;
+    document.querySelectorAll(".forrapil").forEach((knapp, i) => {
+        knapp.textContent = forra?.[i]?.traff.namn ?? "–";
+        knapp.disabled = !forra || i > forra.length;
+    });
 }
 
-const namn = lista => lista.map(p => traff(p.x, p.y).namn);
+// Bust och vinst ska synas tydligt.
+function handelse({ spelare, aktiv, tur, vinnare }) {
+    if (vinnare !== null) return `${spelare[vinnare].namn} vann matchen!`;
+    if (tur.vannLeg) return `${spelare[aktiv].namn} vann leget!`;
+    return tur.bust ? "Bust! Turen räknas inte." : "";
+}
+
+function utgangstips({ spelare, aktiv, tur }) {
+    if (!arX01(spel) || tur.slut) return "";
+    const vag = utgang(spelare[aktiv].kvar, 3 - pilar().length, spel.ut);
+    return vag ? `Gå ut: ${vag.join(" ")}` : "";
+}
+
+const namn = lista => lista.map(p => (p.satt ?? traff(p.x, p.y)).namn);
 // Skymd spets, dålig passning eller precis vid en tråd: användaren bör titta själv.
 const otydlig = pil => pil.skymd || pil.sakerhet < 0.6;
-const osaker = pil => !pil.rattad && (otydlig(pil) || naraTrad(pil.x, pil.y));
-const summa = lista => lista.reduce((s, p) => s + traff(p.x, p.y).poang, 0);
+const osaker = pil => !pil.rattad && (pil.satt ? true : otydlig(pil) || naraTrad(pil.x, pil.y));
+const summa = lista => lista.reduce((s, p) => s + p.traff.poang, 0);
 
 function instruktion() {
     if (punkter.length < 4) {
@@ -156,8 +205,9 @@ function ritaOverlagg() {
     if (lage === "kalibrera") {
         for (const p of punkter) ritaSikte(ctx, p, "#ffd60a", px);
     }
-    for (const pil of pilar) {
-        ritaSikte(ctx, transformera(tavlaTillBild, pil), pil === vald ? "#fff" : "#ff4fd8", px);
+    if (lage !== "poang" || !spel) return;
+    for (const pil of pilar()) {
+        if (pil.x !== undefined) ritaSikte(ctx, transformera(tavlaTillBild, pil), pil === vald ? "#fff" : "#ff4fd8", px);
     }
 }
 
@@ -233,15 +283,15 @@ overlagg.addEventListener("pointerdown", h => {
 
     let punkt;
     if (lage === "poang") {
-        const satta = pilar.map(pil => ({ ...transformera(tavlaTillBild, pil), pil }));
+        const satta = pilar().filter(pil => pil.x !== undefined).map(pil => ({ ...transformera(tavlaTillBild, pil), pil }));
         if (vald) {
             punkt = { ...p, pil: vald };
         } else if ((punkt = nara(satta))) {
             vald = punkt.pil;
-        } else if (pilar.length < 3) {
+        } else if (pilar().length < 3) {
             vald = {};
             punkt = { ...p, pil: vald };
-            pilar.push(vald);
+            pilar().push(vald);
         } else {
             return;
         }
@@ -279,6 +329,8 @@ for (const typ of ["pointerup", "pointercancel"]) {
         if (lage === "kalibrera") {
             passaIn();
             sparaKalibrering();
+        } else {
+            status = "";
         }
         uppdatera();
     });
@@ -289,7 +341,10 @@ function punktFlyttad() {
         inlast = inpassad = false;
         raknaOmHomografi();
     } else {
-        Object.assign(drag.punkt.pil, transformera(bildTillTavla, drag.punkt), { rattad: true });
+        const { pil } = drag.punkt;
+        minnsProgrammet(pil);
+        delete pil.satt;
+        Object.assign(pil, transformera(bildTillTavla, drag.punkt), { rattad: true });
     }
     uppdatera();
     ritaLupp(drag.punkt);
@@ -307,29 +362,164 @@ $("klar").addEventListener("click", () => {
         sattRingar(matRingar(bild, vakt.H));
     }
     status = "Vänta, läser in den tomma tavlan …";
+    vantaTomt = false;
+    if (!spel) {
+        spel = nyttSpel({ typ: "fritt", spelare: ["Spelare 1"] });
+        oppnaSpelval();
+    }
     uppdatera();
 });
 $("omkalibrera").addEventListener("click", () => {
     lage = "kalibrera";
     vakt = null;
-    pilar = [];
-    uppdatera();
-});
-$("nyrunda").addEventListener("click", () => {
-    nyRunda();
-    vakt.borjaOm();
-    status = "Vänta, läser in den tomma tavlan …";
-    uppdatera();
-});
-$("tabort").addEventListener("click", () => {
-    pilar = pilar.filter(p => p !== vald);
     vald = null;
     uppdatera();
 });
-document.querySelectorAll(".pil").forEach((knapp, i) => knapp.addEventListener("click", () => {
-    vald = vald === pilar[i] ? null : pilar[i];
+$("tomtavla").addEventListener("click", () => {
+    vakt.borjaOm();
+    vantaTomt = false;
+    status = "Vänta, läser in den tomma tavlan …";
+    $("mer").open = false;
     uppdatera();
+});
+$("nasta").addEventListener("click", () => {
+    // Sitter pilarna kvar räknas inget nytt förrän de är utdragna.
+    vantaTomt = !vakt.arTomNu;
+    status = vantaTomt ? "Dra ut pilarna." : "Redo. Kasta!";
+    byttTur();
+    uppdatera();
+});
+$("angra").addEventListener("click", () => {
+    backa(spel);
+    status = "Tillbaka till förra turen. Tryck på en pil för att ändra den.";
+    uppdatera();
+});
+$("tabort").addEventListener("click", () => taBort(vald));
+
+function taBort(pil) {
+    for (const tur of spel.turer) if (tur.includes(pil)) tur.splice(tur.indexOf(pil), 1);
+    vald = null;
+    status = "";
+    uppdatera();
+}
+
+// --- Tangentbordet ---
+
+const tangentbord = $("tangentbord");
+let multipel = 1;
+for (const [text, sektor, m] of [...Array(20)].map((_, i) => [i + 1, i + 1]).concat([["25", 25, 1], ["Bull", 25, 2], ["Miss", 0, 0]])) {
+    const knapp = document.createElement("button");
+    Object.assign(knapp, { textContent: text, traff: () => falt(sektor, m ?? multipel) });
+    knapp.classList.toggle("bred", m !== undefined && sektor === 25);
+    knapp.addEventListener("click", () => {
+        const { pil, tur } = rattas;
+        minnsProgrammet(pil);
+        pil.satt = pil.traff = knapp.traff();
+        pil.rattad = true;
+        if (!tur.includes(pil)) tur.push(pil);
+        status = "";
+        tangentbord.close();
+        uppdatera();
+    });
+    $("tangenter").append(knapp);
+}
+const valjMultipel = m => {
+    multipel = m;
+    for (const knapp of $("multipel").children) knapp.classList.toggle("vald", Number(knapp.dataset.m) === m);
+    for (const knapp of $("tangenter").children) {
+        const { namn } = knapp.traff();
+        knapp.textContent = namn;
+        knapp.classList.toggle("nu", namn === rattas?.pil.traff?.namn);
+    }
+};
+for (const knapp of $("multipel").children) knapp.addEventListener("click", () => valjMultipel(Number(knapp.dataset.m)));
+
+// Öppnas för pil nummer i i en tur. Finns den inte läggs en ny till när man väljer poäng.
+function oppnaTangentbord(tur, i) {
+    rattas = { tur, pil: tur[i] ?? {} };
+    const { traff: nu } = rattas.pil;
+    $("tangenttitel").textContent = nu ? `Pil ${i + 1}: ${nu.namn}. Vad ska det vara?` : `Vad träffade pil ${i + 1}?`;
+    $("sikta").hidden = tur !== pilar();
+    $("tabortpil").hidden = !nu;
+    valjMultipel(nu && nu.sektor !== 25 ? Math.max(1, nu.multipel) : 1);
+    tangentbord.showModal();
+}
+document.querySelectorAll(".pil").forEach((knapp, i) => knapp.addEventListener("click", () => {
+    vald = null;
+    oppnaTangentbord(pilar(), i);
 }));
+document.querySelectorAll(".forrapil").forEach((knapp, i) => knapp.addEventListener("click", () => {
+    oppnaTangentbord(spel.turer.at(-2), i);
+}));
+$("sikta").addEventListener("click", () => {
+    tangentbord.close();
+    // En pil som inte finns än läggs till när man trycker i bilden.
+    vald = rattas.tur.includes(rattas.pil) ? rattas.pil : null;
+    if (!vald) status = "Tryck där spetsen sitter.";
+    uppdatera();
+});
+$("tabortpil").addEventListener("click", () => {
+    tangentbord.close();
+    taBort(rattas.pil);
+});
+$("stang").addEventListener("click", () => tangentbord.close());
+
+// Vad trodde appen innan användaren rättade? Det skrivs i testbildens filnamn.
+const minnsProgrammet = pil => { pil.program ??= pil.traff?.namn ?? "ingen"; };
+
+// --- Nytt spel ---
+
+const spelval = $("spelval");
+for (const [typ, text] of Object.entries(speltyper)) {
+    const rad = document.createElement("label"), val = document.createElement("input"), ruta = document.createElement("span");
+    Object.assign(val, { type: "radio", name: "typ", value: typ });
+    ruta.textContent = text;
+    rad.append(val, ruta);
+    $("typval").append(rad);
+}
+const visaRattVal = () => {
+    const typ = spelval.querySelector("[name=typ]:checked")?.value;
+    $("utval").hidden = !arX01({ typ });
+    $("legval").hidden = typ === "fritt";
+};
+$("typval").addEventListener("change", visaRattVal);
+
+function visaNamn(lista) {
+    $("namnlista").replaceChildren(...lista.map((namn, i) => Object.assign(document.createElement("input"), {
+        value: namn, placeholder: `Spelare ${i + 1}`, maxLength: 16, ariaLabel: `Spelare ${i + 1}`, autocomplete: "off",
+    })));
+    $("fler").disabled = lista.length >= 8;
+    $("farre").disabled = lista.length <= 1;
+}
+const inskrivna = () => [...$("namnlista").children].map(f => f.value);
+$("fler").addEventListener("click", () => visaNamn([...inskrivna(), ""]));
+$("farre").addEventListener("click", () => visaNamn(inskrivna().slice(0, -1)));
+
+// Fyller i samma val som förra gången.
+function oppnaSpelval() {
+    if (spelval.open) return;
+    const forut = JSON.parse(localStorage.getItem("dart.spelval")) ?? { typ: "501", ut: "dubbel", leg: 1, spelare: [""] };
+    for (const id of ["typ", "ut", "leg"]) spelval.querySelector(`[name=${id}][value="${forut[id]}"]`).checked = true;
+    visaNamn(forut.spelare);
+    visaRattVal();
+    spelval.returnValue = "";
+    spelval.showModal();
+}
+$("nyttspel").addEventListener("click", oppnaSpelval);
+spelval.addEventListener("close", () => {
+    if (spelval.returnValue !== "starta") return;
+    const varde = id => spelval.querySelector(`[name=${id}]:checked`).value;
+    const val = {
+        typ: varde("typ"), ut: varde("ut"), leg: varde("typ") === "fritt" ? 1 : Number(varde("leg")),
+        spelare: inskrivna().map(n => n.trim()),
+    };
+    localStorage.setItem("dart.spelval", JSON.stringify(val));
+    spel = nyttSpel({ ...val, spelare: val.spelare.map((n, i) => n || `Spelare ${i + 1}`) });
+    vantaTomt = vakt !== null && !vakt.arTomNu;
+    vald = null;
+    status = vantaTomt ? "Dra ut pilarna." : "Redo. Kasta!";
+    uppdatera();
+});
 $("borjaom").addEventListener("click", () => {
     punkter = [];
     raknaOmHomografi();
@@ -367,24 +557,49 @@ function tittaEnGang() {
 titta();
 
 function hantera(svar, ms) {
+    // Sitter turens pilar inte i tavlan (alla studsade eller missade) och turen är slut,
+    // då är det nästa spelare som kastar nu.
+    const varTom = svar.typ === "studs" ? vakt.arTomNu
+        : svar.typ === "pilar" && vakt.kast.flatMap(k => k.pilar).length === svar.pilar.length;
+    if (varTom && rakna(spel).tur.slut) byttTur();
+    const { tur, vinnare } = rakna(spel), plats = vantaTomt || vinnare !== null ? 0 : 3 - pilar().length;
+
     // ms = 0: pilen satt där redan när lampan hittades. Har användaren hunnit trycka på
     // spetsen själv ska samma pil inte räknas två gånger.
-    const satt = p => !ms && pilar.some(q => q.rattad && Math.hypot(q.x - p.x, q.y - p.y) < 15);
-    const nya = (svar.pilar ?? []).filter(p => !satt(p)).slice(0, 3 - pilar.length);
+    const satt = p => !ms && pilar().some(q => q.rattad && Math.hypot(q.x - p.x, q.y - p.y) < 15);
+    const nya = (svar.pilar ?? []).filter(p => !satt(p)).slice(0, plats);
     if (svar.typ === "pilar") {
-        pilar.push(...nya);
+        pilar().push(...nya);
         const tid = ms ? ` på ${(ms / 1000).toFixed(1).replace(".", ",")} s` : "";
-        status = !svar.pilar.length || svar.pilar.every(satt) ? "" : nya.length
-            ? namn(nya).join(" och ") + tid + (nya.some(osaker) ? ". Osäker, kontrollera." : "")
-            : "Fler än tre pilar? Dra ut dem för att börja nästa runda.";
+        status = !svar.pilar.length || svar.pilar.every(satt) || vinnare !== null ? "" : nya.length
+            ? namn(nya).join(" och ") + tid + (nya.some(osaker) ? ". Osäker, kontrollera." : ".")
+            : "Dra ut pilarna för att börja nästa tur.";
     }
-    if (svar.typ === "tomt") nyRunda();
+    if (svar.typ === "studs" && plats && !tur.slut) {
+        pilar().push({ satt: falt(0), studs: true });
+        status = "En pil studsade: 0 poäng. Tryck på den om det är fel.";
+    }
+    if (svar.typ === "foll") {
+        // Är turen slut är det troligare att någon började dra ut pilarna.
+        if (!tur.slut && pilar().includes(svar.pil)) {
+            status = `${namn([svar.pil])[0]} ramlade ut: 0 poäng. Tryck på den om det är fel.`;
+            minnsProgrammet(svar.pil);
+            Object.assign(svar.pil, { satt: falt(0), rattad: false });
+        } else {
+            svar = { typ: vakt.arTomNu ? "tomt" : "drarUt" };
+        }
+    }
+    if (svar.typ === "tomt") {
+        if (vinnare !== null) oppnaSpelval();
+        else if (!vantaTomt && pilar().length) byttTur();
+        vantaTomt = false;
+    }
     if (svar.typ === "lar" || (svar.typ === "pilar" && (!lampanSaker() || nya.some(otydlig)))) larKannaLjuset();
 
     status = {
         redo: "Redo. Kasta!",
         lar: "Första pilen: räknar ut var lampan sitter …",
-        tomt: "Ny runda. Kasta!",
+        tomt: "Redo. Kasta!",
         drarUt: "Pilarna dras ut …",
         skymd: "Något är i vägen för tavlan.",
         tappad: "Ser inte tavlan. Kalibrera om ifall mobilen har flyttats.",
@@ -413,14 +628,14 @@ function larKannaLjuset() {
             if (vakt?.minnen.length) larKannaLjuset();
             return;
         }
-        const fore = namn(pilar).join(" · ");
+        const fore = namn(pilar()).join(" · ");
         data.antal = antal;
         const svar = vakt.sattLjus(data);
         if (svar?.typ !== "oklart") localStorage.setItem(nyckel, JSON.stringify(data));
         if (svar) {
             hantera(svar, 0);
-        } else if (namn(pilar).join(" · ") !== fore) {
-            status = `Hittade lampan bättre och rättade ${fore} till ${namn(pilar).join(" · ")}`;
+        } else if (namn(pilar()).join(" · ") !== fore) {
+            status = `Hittade lampan bättre och rättade ${fore} till ${namn(pilar()).join(" · ")}`;
         }
         if (vakt.minnen.length > antal && !lampanSaker()) larKannaLjuset();
         uppdatera();
@@ -434,9 +649,8 @@ function larKannaLjuset() {
     larare.postMessage(vakt.underlag());
 }
 
-function nyRunda() {
-    if (pilar.length) forra = pilar;
-    pilar = [];
+function byttTur() {
+    nastaTur(spel);
     vald = null;
 }
 
@@ -455,7 +669,7 @@ $("spara").addEventListener("click", () => {
     const kal = bildTillTavla
         ? "_kal_" + punkter.map(p => `${Math.round(p.x)}-${Math.round(p.y)}`).join("_")
         : "";
-    const traffar = pilar.length ? "_pilar_" + namn(pilar).join("-") : "";
+    const traffar = spel && pilar().length ? "_pilar_" + pilar().map(filnamn).join("-") : "";
 
     bild.toBlob(blob => {
         if (!blob) return visaMeddelande("Bilden kunde inte sparas. Försök igen.");
@@ -464,6 +678,9 @@ $("spara").addEventListener("click", () => {
         visaMeddelande(`Bild ${testbilder.length} sparad i appen. Dela bilderna innan du stänger sidan.`);
     }, "image/png");
 });
+
+// En rättad pil heter till exempel 20fel-T20rätt.
+const filnamn = ({ program, traff }) => program && program !== traff.namn ? `${program}fel-${traff.namn}rätt` : traff.namn;
 
 // Bilderna samlas här tills de delas. De försvinner om sidan stängs eller laddas om.
 let testbilder = [];

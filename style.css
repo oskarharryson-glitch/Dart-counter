@@ -84,18 +84,97 @@ body {
 #instruktion { margin: 0; }
 
 #resultat { display: flex; flex-direction: column; gap: 8px; }
-#status, #forra { margin: 0; min-height: 1.4em; color: var(--svag); }
+#status { margin: 0; min-height: 1.4em; color: var(--svag); }
+#status.stor { color: var(--text); font-size: 1.25rem; font-weight: 600; }
+
+/* Ställningen. Den som kastar har stora siffror, så att de syns från kastlinjen. */
+#stallning { display: flex; gap: 8px; overflow-x: auto; }
+.spelare {
+    flex: 1;
+    min-width: 84px;
+    padding: 6px 10px;
+    border: 1px solid var(--kant);
+    border-radius: 8px;
+    color: var(--svag);
+}
+#stallning.cricket .spelare { min-width: 164px; }
+.spelare.aktiv { flex: 1.6; border-color: var(--gron); background: var(--bakgrund); color: var(--text); }
+.spelare .namn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }
+.spelare .kvar { font-size: 2rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.spelare.aktiv .kvar { font-size: 3.5rem; line-height: 1; }
+.spelare .extra { font-size: 0.8125rem; }
+.spelare .falt { display: grid; grid-template-columns: repeat(7, 1fr); font-size: 0.75rem; text-align: center; }
+.spelare .falt b { display: block; font-size: 1rem; line-height: 1.1; }
+
 #runda { display: flex; align-items: center; gap: 8px; }
-.pil { flex: 1; min-width: 0; min-height: 64px; padding: 0; font-size: 1.5rem; font-weight: 600; }
-.pil:disabled { opacity: 1; border-style: dashed; color: var(--svag); }
+.pil { flex: 1; min-width: 0; min-height: 60px; padding: 0; font-size: 1.5rem; font-weight: 600; }
+.pil.tom { border-style: dashed; color: var(--svag); }
+.pil.osaker { border-color: #ffd60a; }
 .pil.vald { border: 2px solid #ff4fd8; }
 #summa {
-    flex: 1.4;
+    flex: 1;
     min-width: 0;
     text-align: right;
-    font-size: 3.5rem;
-    line-height: 64px;
+    font-size: 2.5rem;
+    line-height: 60px;
     font-variant-numeric: tabular-nums;
+}
+#forra { display: flex; align-items: center; gap: 6px; color: var(--svag); font-size: 0.875rem; }
+#forratext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#forra button { min-height: 44px; min-width: 44px; padding: 0 8px; }
+
+#mer summary { min-height: 44px; line-height: 44px; color: var(--svag); cursor: pointer; }
+#mer[open] { display: flex; flex-direction: column; gap: 8px; }
+
+/* Rutorna för att rätta en pil och för att välja spel */
+dialog {
+    width: min(100%, 440px);
+    max-width: 100%;
+    max-height: 92dvh;
+    margin: auto auto 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    border: 1px solid var(--kant);
+    border-radius: 16px 16px 0 0;
+    background: var(--panel);
+    color: var(--text);
+    overflow-y: auto;
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog h2 { margin: 0 0 12px; font-size: 1.25rem; }
+#tangenter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 12px; }
+#tangenter button { min-height: 52px; padding: 0; font-size: 1.25rem; font-weight: 600; }
+#tangenter button.nu { border: 2px solid #58d8ff; }
+#tangenter .bred { grid-column: span 2; }
+.val { display: flex; flex-wrap: wrap; gap: 6px; }
+.val > button { flex: 1; }
+.val button.vald, .val input:checked + span { border-color: var(--gron); background: var(--gron); color: #fff; font-weight: 600; }
+fieldset { margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
+fieldset[hidden] { display: none; }
+legend { padding: 0 0 4px; color: var(--svag); font-size: 0.875rem; }
+.val label { flex: 1; position: relative; }
+.val label input { position: absolute; opacity: 0; }
+.val label span {
+    display: block;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--kant);
+    border-radius: 8px;
+    line-height: 42px;
+    text-align: center;
+    white-space: nowrap;
+}
+.val label input:focus-visible + span { outline: 3px solid #58d8ff; outline-offset: 2px; }
+#namnlista { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+#namnlista input {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--kant);
+    border-radius: 8px;
+    background: var(--bakgrund);
+    color: var(--text);
+    font: inherit;
 }
 
 .knappar { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -139,13 +218,9 @@ input[type="range"] { width: 100%; height: 48px; margin: 0; accent-color: var(--
 @media (orientation: landscape) {
     body { flex-direction: row; }
     #panel {
-        width: 280px;
+        width: 320px;
         overflow-y: auto;
         padding-right: calc(16px + env(safe-area-inset-right));
     }
-    #runda { flex-wrap: wrap; }
-    #summa { flex-basis: 100%; text-align: left; }
-    .knappar { flex-wrap: wrap; }
-    .knappar button { flex-basis: 100%; }
     .installningar { flex-direction: column; gap: 8px; }
 }
