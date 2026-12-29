@@ -37,20 +37,20 @@ function spela(serie, { bilder: ordning, lar = 3, gunga }) {
     ordning.forEach((post, i) => {
         const [nr, ganger] = Array.isArray(post) ? post : [post, 15];
         for (let k = 0; k < ganger; k++) {
-            const fore = bilder[ordning[i - 1]];
+            const fore = bilder[[ordning[i - 1]].flat()[0]];
             const bild = nr === "hand" ? medArm(fore, Math.sin((k + 1) / (ganger + 1) * Math.PI))
                 : ganger < 15 ? fallande(fore, bilder[nr], k) : gunga ? flytta(bilder[nr], [0, 2, 4, 5, 4, 2][k % 6], [0, 1, 1, 2, 1, 1][k % 6]) : bilder[nr];
             const s = vakt.steg(forminska(bild), () => bild, tid += 60);
-            if (!s || s.typ === "rorelse" || (nr === "hand" && s.typ === "skymd")) continue;
-            if (s.typ !== "pilar" && s.typ !== "lar") {
-                svar.push(s.typ);
-                continue;
+            // "skymd" och "oklart" betyder bara att vakten inte vet än, eller att det var en skugga.
+            if (!s || ["rorelse", "skymd", "oklart", "tillbaka"].includes(s.typ)) continue;
+            let nya = s;
+            if (s.typ === "lar" || (s.typ === "pilar" && lar > 0 && vakt.minnen.length)) {
+                lar--;
+                const u = vakt.underlag(), efter = vakt.sattLjus(larLjus(u.minnen, u.H, u.bredd, u.hojd, u.start));
+                if (s.typ === "lar") nya = efter;
             }
-            if (lar-- > 0) {
-                const u = vakt.underlag();
-                vakt.sattLjus(larLjus(u.minnen, u.H, u.bredd, u.hojd, u.start));
-            }
-            svar.push(vakt.kast.at(-1).pilar.map(p => traff(p.x, p.y).namn).sort().join("+"));
+            if (nya?.typ === "pilar") svar.push(nya.pilar.map(p => traff(p.x, p.y).namn).sort().join("+"));
+            else if (nya && nya.typ !== "oklart") svar.push(nya.typ);
         }
     });
     return svar;

@@ -5,11 +5,12 @@
 
 import { falt, naraTrad, sattRingar, traff } from "./poang.js";
 import { visaStallning } from "./stallning.js";
-import { arX01, backa, nastaTur, nyttSpel, rakna, speltyper, utgang } from "./spel.js";
+import { arX01, backa, nyttSpel, rakna, speltyper, utgang } from "./spel.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
 import { finjusteraKalibrering, matRingar } from "./kalibrering.js";
 import { kalibreringspunkter, ritaTavla } from "./tavla.js";
 import { Kamera } from "./kamera.js";
+import { Match } from "./match.js";
 import { Pilvakt } from "./pilvakt.js";
 
 const $ = id => document.getElementById(id);
@@ -23,7 +24,7 @@ const kamera = new Kamera(video);
 let lage = "kalibrera";      // "kalibrera" eller "poang"
 let punkter = [];            // kalibreringspunkterna i bilden, högst fyra
 let spel = lasSpel();        // allt som har kastats (se spel.js)
-let vantaTomt = false;       // turen är bytt, men de gamla pilarna sitter kvar i tavlan
+const match = new Match(spel);  // håller ihop spelet med pilarna i tavlan (se match.js)
 let rattas = null;           // pilen som tangentbordet är öppet för
 let vald = null;             // pilen som användaren rättar
 let status = "";
@@ -35,9 +36,8 @@ let bildTillTavla = null;    // homografi: pixlar -> mm
 let tavlaTillBild = null;    // homografi: mm -> pixlar
 let drag = null;             // den punkt som fingret håller i just nu
 
-// Turens pilar, högst tre. En pil har sin plats i mm (x, y) och en träff. Har användaren
-// eller appen bestämt träffen utan att veta platsen ligger den i pil.satt.
-const pilar = () => spel.turer.at(-1);
+// Turens pilar (se match.js).
+const pilar = () => match.pilar;
 
 function lasSpel() {
     try {
@@ -128,7 +128,7 @@ function uppdatera() {
     $("instruktion").textContent = instruktion();
 
     if (kalibrerar || !spel) return;
-    for (const pil of pilar()) pil.traff = pil.satt ?? traff(pil.x, pil.y);
+    match.uppdatera();
     localStorage.setItem("dart.spel", JSON.stringify(spel));
     const r = rakna(spel);
     visaStallning($("stallning"), spel, r);
@@ -174,7 +174,7 @@ function utgangstips({ spelare, aktiv, tur }) {
 const namn = lista => lista.map(p => (p.satt ?? traff(p.x, p.y)).namn);
 // Skymd spets, dålig passning eller precis vid en tråd: användaren bör titta själv.
 const otydlig = pil => pil.skymd || pil.sakerhet < 0.6;
-const osaker = pil => !pil.rattad && (pil.satt ? true : otydlig(pil) || naraTrad(pil.x, pil.y));
+const osaker = pil => !pil.rattad && (otydlig(pil) || naraTrad(pil.x, pil.y));
 const summa = lista => lista.reduce((s, p) => s + p.traff.poang, 0);
 
 function instruktion() {
@@ -362,11 +362,12 @@ $("klar").addEventListener("click", () => {
         sattRingar(matRingar(bild, vakt.H));
     }
     status = "Vänta, läser in den tomma tavlan …";
-    vantaTomt = false;
+    match.vakt = vakt;
     if (!spel) {
         spel = nyttSpel({ typ: "fritt", spelare: ["Spelare 1"] });
         oppnaSpelval();
     }
+    match.borja(spel);
     uppdatera();
 });
 $("omkalibrera").addEventListener("click", () => {
@@ -377,16 +378,14 @@ $("omkalibrera").addEventListener("click", () => {
 });
 $("tomtavla").addEventListener("click", () => {
     vakt.borjaOm();
-    vantaTomt = false;
     status = "Vänta, läser in den tomma tavlan …";
     $("mer").open = false;
     uppdatera();
 });
 $("nasta").addEventListener("click", () => {
-    // Sitter pilarna kvar räknas inget nytt förrän de är utdragna.
-    vantaTomt = !vakt.arTomNu;
-    status = vantaTomt ? "Dra ut pilarna." : "Redo. Kasta!";
-    byttTur();
+    match.nasta();
+    vald = null;
+    status = vakt.pilar.length ? "Dra ut pilarna." : "Redo. Kasta!";
     uppdatera();
 });
 $("angra").addEventListener("click", () => {
@@ -397,7 +396,7 @@ $("angra").addEventListener("click", () => {
 $("tabort").addEventListener("click", () => taBort(vald));
 
 function taBort(pil) {
-    for (const tur of spel.turer) if (tur.includes(pil)) tur.splice(tur.indexOf(pil), 1);
+    match.taBort(pil);
     vald = null;
     status = "";
     uppdatera();
@@ -515,9 +514,9 @@ spelval.addEventListener("close", () => {
     };
     localStorage.setItem("dart.spelval", JSON.stringify(val));
     spel = nyttSpel({ ...val, spelare: val.spelare.map((n, i) => n || `Spelare ${i + 1}`) });
-    vantaTomt = vakt !== null && !vakt.arTomNu;
+    match.borja(spel);
     vald = null;
-    status = vantaTomt ? "Dra ut pilarna." : "Redo. Kasta!";
+    status = vakt?.pilar.length ? "Dra ut pilarna." : "Redo. Kasta!";
     uppdatera();
 });
 $("borjaom").addEventListener("click", () => {
@@ -557,53 +556,28 @@ function tittaEnGang() {
 titta();
 
 function hantera(svar, ms) {
-    // Sitter turens pilar inte i tavlan (alla studsade eller missade) och turen är slut,
-    // då är det nästa spelare som kastar nu.
-    const varTom = svar.typ === "studs" ? vakt.arTomNu
-        : svar.typ === "pilar" && vakt.kast.flatMap(k => k.pilar).length === svar.pilar.length;
-    if (varTom && rakna(spel).tur.slut) byttTur();
-    const { tur, vinnare } = rakna(spel), plats = vantaTomt || vinnare !== null ? 0 : 3 - pilar().length;
-
-    // ms = 0: pilen satt där redan när lampan hittades. Har användaren hunnit trycka på
-    // spetsen själv ska samma pil inte räknas två gånger.
-    const satt = p => !ms && pilar().some(q => q.rattad && Math.hypot(q.x - p.x, q.y - p.y) < 15);
-    const nya = (svar.pilar ?? []).filter(p => !satt(p)).slice(0, plats);
+    const nya = match.hantera(svar), { vinnare } = rakna(spel);
     if (svar.typ === "pilar") {
-        pilar().push(...nya);
         const tid = ms ? ` på ${(ms / 1000).toFixed(1).replace(".", ",")} s` : "";
-        status = !svar.pilar.length || svar.pilar.every(satt) || vinnare !== null ? "" : nya.length
+        status = nya.some(p => p.utanfor) ? "Miss: pilen sitter utanför poängen." : nya.length
             ? namn(nya).join(" och ") + tid + (nya.some(osaker) ? ". Osäker, kontrollera." : ".")
-            : "Dra ut pilarna för att börja nästa tur.";
-    }
-    if (svar.typ === "studs" && plats && !tur.slut) {
-        pilar().push({ satt: falt(0), studs: true });
-        status = "En pil studsade: 0 poäng. Tryck på den om det är fel.";
-    }
-    if (svar.typ === "foll") {
-        // Är turen slut är det troligare att någon började dra ut pilarna.
-        if (!tur.slut && pilar().includes(svar.pil)) {
-            status = `${namn([svar.pil])[0]} ramlade ut: 0 poäng. Tryck på den om det är fel.`;
-            minnsProgrammet(svar.pil);
-            Object.assign(svar.pil, { satt: falt(0), rattad: false });
-        } else {
-            svar = { typ: vakt.arTomNu ? "tomt" : "drarUt" };
-        }
+            : svar.pilar.length && pilar().length >= 3 ? "Dra ut pilarna för att börja nästa tur." : "";
     }
     if (svar.typ === "tomt") {
+        vald = null;
         if (vinnare !== null) oppnaSpelval();
-        else if (!vantaTomt && pilar().length) byttTur();
-        vantaTomt = false;
     }
     if (svar.typ === "lar" || (svar.typ === "pilar" && (!lampanSaker() || nya.some(otydlig)))) larKannaLjuset();
 
     status = {
         redo: "Redo. Kasta!",
-        lar: "Första pilen: räknar ut var lampan sitter …",
+        lar: "Räknar ut var lampan sitter …",
+        tillbaka: "Redo. Kasta!",
         tomt: "Redo. Kasta!",
         drarUt: "Pilarna dras ut …",
         skymd: "Något är i vägen för tavlan.",
         tappad: "Ser inte tavlan. Kalibrera om ifall mobilen har flyttats.",
-        oklart: "Något ändrades. Tryck på spetsen om det var en pil.",
+        oklart: "Redo. Kasta! Syns inte en pil som sitter i tavlan? Tryck på spetsen.",
     }[svar.typ] ?? status;
 
     // Mobilen kan ha rört sig lite. Flytta linjer och punkter lika mycket.
@@ -618,8 +592,8 @@ const lampanSaker = () => vakt.ljus?.antal >= 5;
 
 // Låter tråden räkna på de senaste kasten. Kommer fler medan den räknar tas de med nästa gång.
 function larKannaLjuset() {
-    if (larare) return;
-    const minaKast = vakt, antal = vakt.minnen.length, nyckel = ljusnyckel();
+    if (larare || !vakt.minnen.length) return;
+    const { minnen } = vakt, minaKast = vakt, antal = minnen.length, nyckel = ljusnyckel();
     const klar = () => { larare.terminate(); larare = null; };
     larare = new Worker("ljus.js", { type: "module" });
     larare.onmessage = ({ data }) => {
@@ -628,6 +602,8 @@ function larKannaLjuset() {
             if (vakt?.minnen.length) larKannaLjuset();
             return;
         }
+        // Bad vakten om nytt ljus medan tråden räknade på äldre kast? Räkna igen, på rätt kast.
+        if (vakt.vantar.length && !vakt.vantar.some(k => minnen.includes(k))) return larKannaLjuset();
         const fore = namn(pilar()).join(" · ");
         data.antal = antal;
         const svar = vakt.sattLjus(data);
@@ -647,11 +623,6 @@ function larKannaLjuset() {
         uppdatera();
     };
     larare.postMessage(vakt.underlag());
-}
-
-function byttTur() {
-    nastaTur(spel);
-    vald = null;
 }
 
 // --- Testbilder ---

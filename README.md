@@ -2,8 +2,9 @@
 
 Webbapp som ska räkna dartpoäng med mobilens kamera. All bildbehandling sker i mobilen.
 
-**Version 4:** riktiga spel (501, 301, 701, Cricket och fri träning), enkel- och dubbel-out, flera
-spelare och leg, tangentbord för att rätta poäng och upptäckt av pilar som studsar.
+**Version 5:** bara pilar som sitter i tavlan räknas, och appen hittar själv tillbaka om något blir
+fel. Sedan tidigare: riktiga spel (501, 301, 701, Cricket och fri träning), enkel- och dubbel-out,
+flera spelare och leg, och tangentbord för att rätta poäng.
 Senare: ljud och poängtavla på annan skärm.
 
 ## Spela
@@ -22,10 +23,19 @@ Senare: ljud och poängtavla på annan skärm.
 och tryck där spetsen sitter. Förra turens pilar går också att ändra, och allt räknas om.
 Ett **?** betyder att appen är osäker: spetsen är skymd eller sitter precis vid en tråd.
 
-**Pilar som inte sitter kvar:** rör sig något pilstort snabbt förbi tavlan utan att något sitter
-där efteråt räknas det som en studs, 0 poäng. Ramlar en pil ut under turen blir den också 0.
-En hand räknas inte, för den är större eller stannar längre. Kastar du så att pilen aldrig syns i
-bilden får du själv trycka på den tomma rutan och välja **Miss**.
+**Miss:** sitter en pil i den svarta kanten utanför poängen blir det en miss efter ett par sekunder.
+Syns ingen pil händer ingenting, hur länge du än väntar. En pil som studsar eller missar hela
+tavlan matar du in själv: tryck på den tomma rutan och välj **Miss**.
+
+## Så håller appen sig i fas
+
+- **Tavlan är facit.** Efter varje händelse jämförs pilarna som sitter i tavlan med pilarna i turen
+  (`match.js`). Appen räknar alltså inte händelser, för då skulle ett enda fel följa med för alltid.
+- **Skuggor och ljus hamnar i bakgrunden.** Det som är stilla länge utan att likna en pil räknas som
+  en del av tavlan. Appen minns också hur tavlan såg ut när den säkert var tom, så att det går att
+  komma tillbaka när skuggan försvinner.
+- **Fel lampa rättar sig själv.** Ser appen något pilstort som inte passar ihop med lampans läge
+  räknar den ut läget på nytt.
 
 ## Så hittas spetsen
 
@@ -80,11 +90,12 @@ När du laddar upp en ny version kan mobilen visa den gamla i upp till ungefär 
 | `detektering.js` | Bildbehandlingen: rätar upp bilden, jämför före och efter, hittar spetsen. |
 | `pilform.js` | Uppmätta sannolikheter för hur en pil och dess skugga ser ut. |
 | `ljus.js` | Räknar ut var lampan sitter, i en egen tråd så att sidan inte fryser. |
-| `pilvakt.js` | Avgör när något har hänt: ny pil, studs, pilar som dras ut eller något i vägen. |
+| `pilvakt.js` | Avgör när något har hänt: ny pil, pilar som dras ut eller något i vägen. |
+| `match.js` | Håller ihop spelet med pilarna som sitter i tavlan. |
 | `spel.js` | Spelreglerna: 501, Cricket, bust, leg och förslag på utgång. |
 | `stallning.js` | Ritar ställningen. |
 | `app.js` | Kopplar ihop allt med skärmen, knapparna och fingret. |
-| `test.js`, `test-spel.js` | Testar matematiken och spelreglerna. Kör `node --test`. |
+| `test.js`, `test-spel.js`, `test-match.js` | Testar matematiken, spelreglerna och turerna. Kör `node --test`. |
 | `test-bilder.js` | Testar detekteringen på foton i `testbilder/`, som bara finns lokalt. |
 
 Testbildernas filnamn innehåller kalibreringen: `_kal_x-y_x-y_x-y_x-y` är de fyra
