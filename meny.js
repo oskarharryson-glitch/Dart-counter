@@ -40,6 +40,10 @@ export class Meny {
             this.visaNamn([...this.namn, ""]);
             $("namnlista").lastChild.querySelector("input").focus();
         });
+        // Närmast bull kräver två spelare, så lägg till en om det behövs.
+        $("borjarval").addEventListener("change", h => {
+            if (h.target.value === "bull" && this.namn.length < 2) this.visaNamn([...this.namn, ""]);
+        });
         $("starta").addEventListener("click", () => {
             this.minns();
             this.starta(this.spel);
@@ -110,7 +114,8 @@ export class Meny {
             return rad;
         }));
         $("fler").disabled = lista.length >= HOGST;
-        $("borjarval").hidden = lista.length < 2;
+        // Ensam finns det ingen att tävla mot om vem som börjar.
+        if (lista.length < 2) $("spelval").querySelector("[name=borjar][value=lista]").checked = true;
     }
 
     // Sparar valen till nästa gång.
