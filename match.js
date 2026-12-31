@@ -81,9 +81,10 @@ export class Match {
                 continue;
             }
             if (this.pilar.length >= 3) {
-                // En säker pil går före en miss som appen själv har gissat.
-                const miss = this.pilar.findIndex(p => p.utanfor && !p.rattad);
-                if (miss < 0 || pil.utanfor) continue;
+                // Fler pilar än tre: då är någon av dem fel. Appens egna missar är mest osäkra.
+                this.uppdatera();
+                const miss = this.felaktigMiss(iTavlan);
+                if (miss < 0 || !traff(pil.x, pil.y).poang) continue;
                 this.gamla.add(this.pilar[miss]);
                 this.pilar.splice(miss, 1);
             }
@@ -92,6 +93,13 @@ export class Match {
         }
         this.uppdatera();
         return inlagda;
+    }
+
+    // Vilken av turens missar ska bort? Helst en som inte längre syns i tavlan. En miss som
+    // användaren har matat in rörs aldrig. Ger platsen i turen, eller -1.
+    felaktigMiss(iTavlan) {
+        const missar = [...this.pilar.keys()].filter(i => !this.pilar[i].rattad && !this.pilar[i].traff.poang);
+        return missar.find(i => !iTavlan.includes(this.pilar[i])) ?? missar[0] ?? -1;
     }
 
     // Närmast bull: varje ny pil hör till nästa spelare i kön.

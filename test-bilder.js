@@ -22,15 +22,16 @@ const homografi = serie => beraknaHomografi(kalibreringspunkter, serie.kalibreri
 
 // Låtsas vara kameran: samma bild kommer femton gånger i rad, som när tavlan är stilla.
 // Som i appen räknas lampans läge ut från noll efter de första kasten.
+// ljus är lampan från förra gången, om den finns sparad.
 // Med gunga = true flyttar sig tavlan ett par pixlar från bild till bild.
 // [3, 2] betyder att den nya pilen i bild 3 studsar: den faller och syns bara i två bilder.
 // "hand" är förra bilden med en arm som sträcks in över tavlan och dras tillbaka.
-function spela(serie, { bilder: ordning, lar = 3, gunga }) {
+function spela(serie, { bilder: ordning, lar = 3, gunga, ljus = null }) {
     const bilder = {};
     for (const nr of ordning.flatMap(o => Array.isArray(o) ? o[0] : o)) {
         if (nr !== "hand") bilder[nr] ??= lasPng(new URL(serie.bilder[nr], mapp));
     }
-    const vakt = new Pilvakt(homografi(serie), bilder[ordning[0]]);
+    const vakt = new Pilvakt(homografi(serie), bilder[ordning[0]], ljus);
     sattRingar(matRingar(bilder[ordning[0]], vakt.H));
     const svar = [];
     let tid = 0;

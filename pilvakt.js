@@ -7,14 +7,15 @@
 //   senast  samma tavla med pilarna som redan är räknade. Nya pilar är det som skiljer.
 // Det finns två bakgrunder: den som gäller nu, och den senaste där tavlan säkert var tom. Står en
 // skugga still länge hamnar den i den första. När skuggan går stämmer den andra i stället.
-// Varje bild finns i tre storlekar: { rak, liten, runt }.
+// Varje bild finns i två storlekar: { rak, liten }.
+//
+// Bara tavlan räknas, inte väggen runt om. Där är det för lätt att ta en skugga för en pil.
 //
 // Varje bild rätas upp innan den jämförs. Därför gör det inget att tavlan gungar lite efter
 // ett kast. Det mesta görs på den lilla bilden, som går fort.
 
 import {
-    andradYta, foremal, forklarat, forklaradeForemal, hittaPilar, jamfor, kameralage, N, pilensDel, pilUtanfor, rataRunt, rataUpp,
-    skiljerRunt,
+    andradYta, foremal, forklarat, forklaradeForemal, hittaPilar, jamfor, kameralage, N, pilensDel, rataUpp,
 } from "./detektering.js";
 import { finjusteraKalibrering } from "./kalibrering.js";
 import { transformera } from "./homografi.js";
@@ -36,7 +37,6 @@ const BYT_LJUS = 6;         // efter så många misslyckade försök: kanske har
 const STADIG = 5;           // syns samma tydliga pil så många gånger räknas den, trots skuggor intill
 const TALAMOD = 20;         // efter så många försök hör det till bakgrunden
 const LANGE = 5000;         // ms. Något stort som är helt stilla så länge är ingen hand.
-const MISS_TID = 1500;       // ms. Så länge ska en pil utanför poängen ha suttit still.
 const SAMST = 0.4;          // sämre än så litar vi inte på det uträknade ljuset
 
 // Den lilla raka bilden: 2 mm per ruta.
@@ -73,7 +73,6 @@ export class Pilvakt {
         this.oklart = 0;
         this.stadig = [];               // tydliga pilar bland något oklart: { pil, antal }
         this.tittaNoga = true;
-        this.settRing = null;           // väggen runt tavlan, när vi senast tittade noga
         this.gammaltLjus = null;
         this.fore = null;               // så såg allt ut innan vi bad om nytt ljus
     }
@@ -102,7 +101,7 @@ export class Pilvakt {
         this.forra = { nu, H };
 
         // Ser tavlan ut som när den var tom? Då behöver vi inte vänta på att den hänger stilla.
-        if (this.kast.some(k => !k.runt) && this.bakgrunder.some(b => skillnad(b.tom.liten, nu) < TOM_YTA / RUTA)) {
+        if (this.kast.length && this.bakgrunder.some(b => skillnad(b.tom.liten, nu) < TOM_YTA / RUTA)) {
             const svar = this.utdragna(this.fotografera(hamtaBild(), nu));
             if (svar) return svar;
         }
@@ -115,13 +114,6 @@ export class Pilvakt {
         // Gungar tavlan fort blir den stora bilden suddig. Vänta lite till.
         if (this.foljer && avstand(forra.H, H, liten.width / this.bildbredd) > SVAJ) return null;
         if (++this.stilla < STILLA) return null;
-
-        // En pil i kanten syns mest framför väggen. Har något ändrats där sedan sist?
-        const ring = provaRing(liten, H);
-        if (!this.settRing || ringSkiljer(this.settRing, ring) > 10) {
-            this.settRing = ring;
-            this.tittaNoga = true;
-        }
 
         // Är något i vägen? Titta mer sällan, så att mobilen inte blir varm.
         if (this.oklart && this.stilla % 3) return null;
@@ -155,7 +147,7 @@ export class Pilvakt {
             if (!fin) return null;
             this.H = fin.H;
         }
-        return { rak: rataUpp(bild, this.H), liten, runt: rataRunt(bild, this.H) };
+        return { rak: rataUpp(bild, this.H), liten };
     }
 
     analysera(nu, stillaTid) {
@@ -172,9 +164,8 @@ export class Pilvakt {
             const karta = jamfor(b.senast.rak, nu.rak, this.kartaPilar);
             return { bakgrund: b, karta, yta: andradYta(karta) };
         }).sort((a, b) => a.yta - b.yta);
-        const utanfor = pilUtanfor(bakgrund.senast.runt, nu.runt, this.kamera);
         const tillbaka = bakgrund !== this.bakgrund;
-        if (yta < LITEN_YTA && !utanfor) {
+        if (yta < LITEN_YTA) {
             this.bakgrund = bakgrund;
             // Ljuset kan ändras långsamt. Men en skugga som kryper fram ska inte hamna i ren.
             if (yta < LITEN_YTA / 4) this.uppdateraBakgrund(nu); else this.nyBakgrund(nu);
@@ -187,24 +178,16 @@ export class Pilvakt {
         }
 
         const kast = { karta, yta, antal: 1, pilar: [] };
-        // Kom det en pil i kanten samtidigt? Spara den gamla kanten, så att den hittas sedan.
-        const sedd = utanfor ? { ...nu, runt: bakgrund.senast.runt } : nu;
-        const pilstor = yta >= LITEN_YTA && foremal(karta) > MINST_FOREMAL;
+        const pilstor = foremal(karta) > MINST_FOREMAL;
         if (pilstor && this.ljus) {
             kast.pilar = this.hitta(karta, 3);
             const svar = this.bedom(kast);
-            if (svar === "ja" || (svar === "kanske" && ++this.oklart >= FORSOK)) return this.nyttKast(kast, sedd, bakgrund);
+            if (svar === "ja" || (svar === "kanske" && ++this.oklart >= FORSOK)) return this.nyttKast(kast, nu, bakgrund);
             if (svar === "kanske") return null;
             const pil = this.foljStadig(kast.pilar);
             if (pil) return this.nyttKast(this.baraPilen(karta, pil), nu, bakgrund, true);
         }
         this.oklart++;
-        if (utanfor && !pilstor && !this.vantar.length && this.oklart >= FORSOK && stillaTid > MISS_TID) {
-            // Den sitter kvar i kanten, så det är ingen hand. Det är en miss.
-            const { x, y, pixlar } = utanfor;
-            kast.pilar = [{ x, y, lx: 0, ly: 0, djup: 0, sakerhet: 1, skymd: false, utanfor: true }];
-            return this.nyttKast({ ...kast, runt: pixlar }, nu, bakgrund);
-        }
         // Vi vet inte var lampan är, eller så har den flyttats: låt appen räkna ut det av den här pilen.
         if (pilstor && yta < 12000 && this.oklart === (this.ljus ? BYT_LJUS : 2)) {
             const { kast: sitter, bakgrund: b, ren } = this;
@@ -215,10 +198,10 @@ export class Pilvakt {
             this.ljus = null;
             this.minnen = [];
             kast.pilar = [];
-            this.nyttKast(kast, sedd, bakgrund);
+            this.nyttKast(kast, nu, bakgrund);
             return { typ: "lar" };
         }
-        if (this.oklart < TALAMOD || (utanfor && stillaTid <= MISS_TID)) return { typ: "skymd" };
+        if (this.oklart < TALAMOD) return { typ: "skymd" };
         this.nyBakgrund(nu);                            // en skugga som står kvar är inget att bry sig om
         return { typ: "oklart" };
     }
@@ -243,12 +226,12 @@ export class Pilvakt {
         this.kast = [...this.kast, kast];
         this.kartaPilar = slaIhop(this.kast);
         const mask = slaIhop([kast]);
-        for (const b of this.bakgrunder) b.senast = b === bakgrund && !bara ? nu : { ...lappa(b.senast, nu, mask, true), runt: nu.runt };
+        for (const b of this.bakgrunder) b.senast = b === bakgrund && !bara ? nu : lappa(b.senast, nu, mask, true);
         this.bakgrund = bakgrund;
         this.oklart = 0;
         // Bara säkra, ensamma pilar får lära appen var lampan är.
         const [pil] = kast.pilar;
-        if (!kast.runt && !kast.blandat && (!pil || (kast.antal === 1 && pil.sakerhet > 0.8 && !pil.skymd))) {
+        if (!kast.blandat && (!pil || (kast.antal === 1 && pil.sakerhet > 0.8 && !pil.skymd))) {
             this.minnen = [...this.minnen, kast].slice(-ANTAL_MINNEN);
         }
         return { typ: "pilar", pilar: kast.pilar };
@@ -257,33 +240,26 @@ export class Pilvakt {
     // Vilka pilar är borta? De vars område ser ut som på den tomma tavlan igen.
     utdragna(nu) {
         if (!nu || !this.kast.length) return null;
-        const mot = this.bakgrunder.map(b => ({ b, karta: jamfor(b.tom.rak, nu.rak) }));
-        const borta = this.kast.filter(k => mot.some(({ b, karta }) => this.arBorta(k, karta, b.tom.runt, nu.runt)));
+        const mot = this.bakgrunder.map(b => jamfor(b.tom.rak, nu.rak));
+        const borta = this.kast.filter(k => mot.some(motTom => this.arBorta(k, motTom)));
         if (!borta.length) return null;
         this.kast = this.kast.filter(k => !borta.includes(k));
         this.oklart = 0;
         if (this.kast.length) {
             const bort = slaIhop(borta);
             this.kartaPilar = slaIhop(this.kast);
-            for (const b of this.bakgrunder) {
-                b.senast = lappa(b.senast, nu, bort, true);     // resten kan vara handen
-                b.senast.runt = utanPilar(b.senast.runt, b.tom.runt, borta);
-            }
+            for (const b of this.bakgrunder) b.senast = lappa(b.senast, nu, bort, true);     // resten kan vara handen
             return { typ: "drarUt" };
         }
         this.kartaPilar = null;
         // Syns något mer än tavlan är det kanske handen, eller redan en ny pil. Titta på det sedan.
-        if (mot.some(({ karta }) => andradYta(karta) < TOM_YTA)) this.bakgrund = this.ren = { tom: nu, senast: nu };
+        if (mot.some(motTom => andradYta(motTom) < TOM_YTA)) this.bakgrund = this.ren = { tom: nu, senast: nu };
         for (const b of this.bakgrunder) b.senast = b.tom;
         return { typ: "tomt" };
     }
 
-    arBorta({ karta, runt }, motTom, tomRunt, nuRunt) {
+    arBorta({ karta }, motTom) {
         let antal = 0, borta = 0;
-        if (runt) {
-            for (const i of runt) if (!skiljerRunt(tomRunt, nuRunt, i)) borta++;
-            return borta > runt.length * 0.75;
-        }
         for (let i = 0; i < karta.length; i += 3) if (karta[i] % 3) {
             antal++;
             if (motTom[i] % 3 === 0) borta++;
@@ -360,7 +336,7 @@ export class Pilvakt {
             return { typ: "oklart" };
         }
         this.glom(vantar.filter(k => !k.pilar.length));
-        for (const kast of this.kast) if (!vantar.includes(kast) && !kast.runt) {
+        for (const kast of this.kast) if (!vantar.includes(kast)) {
             // Para ihop varje gammal pil med den närmaste nya.
             const pilar = this.hitta(kast.karta, kast.pilar.length);
             for (const pil of kast.pilar) {
@@ -391,15 +367,6 @@ function slaIhop(kast) {
     return ut;
 }
 
-// Tar bort pilarna i kanten ur den breda bilden, med ett par rutors marginal.
-function utanPilar(runt, tom, kast) {
-    const ut = runt.slice(), sida = Math.sqrt(runt.length);
-    for (const { runt: pixlar = [] } of kast) for (const i of pixlar) {
-        for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) ut[i + y * sida + x] = tom[i + y * sida + x];
-    }
-    return ut;
-}
-
 // Kopierar delar av bilden nu till bilden gammal: där mask är satt (inuti = true), eller
 // överallt utom där (inuti = false). Masken görs ett par mm större, så att inga kanter blir kvar.
 function lappa(gammal, nu, mask, inuti) {
@@ -419,7 +386,7 @@ function lappa(gammal, nu, mask, inuti) {
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {       // ett block är två rutor i den lilla
         if (!!block[(y >> 1) * sida + (x >> 1)] === inuti) liten[y * n + x] = nu.liten[y * n + x];
     }
-    return { rak, liten, runt: gammal.runt };
+    return { rak, liten };
 }
 
 // En liten, rak och svartvit bild av tavlan (bara det gröna ljuset).
@@ -435,21 +402,6 @@ function rataLiten({ width: b, height: h, data }, H) {
     }
     return ut;
 }
-
-// Ljuset i en punkt var fjärde mm runt tavlan.
-const RING = [];
-for (let y = -290; y <= 290; y += 4) for (let x = -290; x <= 290; x += 4) {
-    const r = Math.hypot(x, y);
-    if (r > 205 && r < 290) RING.push([x, y]);
-}
-function provaRing({ width: b, height: h, data }, H) {
-    return RING.map(([x, y]) => {
-        const d = H[6] * x + H[7] * y + 1;
-        const u = (H[0] * x + H[1] * y + H[2]) / d | 0, v = (H[3] * x + H[4] * y + H[5]) / d | 0;
-        return u >= 0 && v >= 0 && u < b && v < h ? data[(v * b + u) * 4 + 1] : 0;
-    });
-}
-const ringSkiljer = (a, b) => a.reduce((antal, v, i) => antal + (Math.abs(v - b[i]) > 30), 0);
 
 // Hur många rutor skiljer mellan två små bilder? Jämför även med grannarna, så att trådarna
 // inte räknas om bilderna ligger lite fel mot varandra.

@@ -10,7 +10,7 @@ const ny = () => {
     const match = new Match(nyttSpel({ typ: "fritt", spelare: ["A"] })), vakt = { pilar: [] };
     match.vakt = vakt;
     return {
-        match,
+        match, vakt,
         kasta(...pilar) {
             vakt.pilar.push(...pilar);
             return match.hantera({ typ: "pilar", pilar });
@@ -23,7 +23,7 @@ const ny = () => {
     };
 };
 const t20 = () => ({ x: 0, y: 103, sakerhet: 1 }), bull = () => ({ x: 0, y: 0, sakerhet: 1 });
-const miss = () => ({ x: 200, y: 0, sakerhet: 1, utanfor: true });
+const miss = () => ({ x: 200, y: 0, sakerhet: 1 });
 
 test("tom tavla betyder nästa tur, men bara om något har kastats", () => {
     const s = ny();
@@ -51,6 +51,35 @@ test("en felaktig miss tar aldrig en riktig pils plats", () => {
     s.kasta(t20());
     s.kasta(bull());
     assert.deepEqual(s.turer(), ["T20 T20 Bull"]);
+});
+
+test("flera felaktiga missar ger plats åt pilarna som sitter i tavlan", () => {
+    const s = ny();
+    s.kasta(miss());
+    s.kasta(miss());
+    s.vakt.pilar = [];                                      // skuggorna försvann
+    s.kasta(t20());
+    s.kasta(bull(), t20());
+    assert.deepEqual(s.turer(), ["T20 Bull T20"]);
+});
+
+test("missen som inte syns längre byts ut före den som sitter i tavlan", () => {
+    const s = ny(), sitter = miss(), borta = miss();
+    s.kasta(sitter, borta);
+    s.vakt.pilar = [sitter];
+    s.kasta(t20());
+    s.kasta(bull());
+    assert.ok(s.match.pilar.includes(sitter));
+    assert.deepEqual(s.turer(), ["Miss T20 Bull"]);
+});
+
+test("en miss som användaren har matat in byts aldrig ut", () => {
+    const s = ny();
+    s.match.pilar.push({ satt: { namn: "Miss", poang: 0 }, rattad: true });
+    s.kasta(t20());
+    s.kasta(t20());
+    s.kasta(bull());
+    assert.deepEqual(s.turer(), ["Miss T20 T20"]);
 });
 
 test("tar man bort en pil får en som väntar plats", () => {

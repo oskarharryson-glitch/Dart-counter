@@ -8,6 +8,7 @@ import { bulltext, handelse, slutresultat, tips, visaBull, visaStallning } from 
 import { backa, nyttSpel, rakna, speltyp } from "./spel.js";
 import { arBull, nyttBullkast, raknaBull } from "./bull.js";
 import { Meny } from "./meny.js";
+import { avbryt, fira } from "./firande.js";
 import { arGiltigFyrhorning, beraknaHomografi, transformera } from "./homografi.js";
 import { finjusteraKalibrering, matRingar } from "./kalibrering.js";
 import { kalibreringspunkter, ritaTavla } from "./tavla.js";
@@ -32,6 +33,7 @@ let vald = null;             // pilen som användaren rättar
 let siktaNy = false;         // nästa tryck i bilden är en ny pil, även om det sitter en nära
 const REDO = "Redo. Kasta!";
 let status = "";
+let senasteLage;             // vinst, bust eller inget: visar vi redan det som har hänt?
 let vakt = null;             // letar efter pilar (se pilvakt.js)
 let larare = null;           // tråden som räknar ut var lampan sitter (se ljus.js)
 let inlast = false;          // kommer kalibreringen från en tidigare gång?
@@ -146,6 +148,7 @@ function uppdatera() {
     const r = rakna(spel);
     visaStallning($("stallning"), spel, r);
     visaStatus(siktar, handelse(spel, r), [status, tips(spel, r, pilar().length)]);
+    if (!drag) reagera(r);
     $("nasta").textContent = r.vinnare === null ? "Nästa" : "Resultat";
     document.querySelectorAll(".pil").forEach((knapp, i) => {
         const pil = pilar()[i];
@@ -156,7 +159,7 @@ function uppdatera() {
         knapp.classList.toggle("vald", pil !== undefined && pil === vald);
         knapp.ariaLabel = pil ? `Pil ${i + 1}: ${pil.traff.namn}. Tryck för att ändra.` : `Mata in pil ${i + 1}`;
     });
-    $("summa").textContent = r.tur.bust ? "Bust" : spel.typ === "klockan" ? `+${r.tur.summa}` : summa(pilar());
+    $("summa").textContent = spel.typ === "klockan" ? `+${r.tur.summa}` : r.tur.bust ? 0 : summa(pilar());
 
     const forra = spel.turer.at(-2);
     $("forra").hidden = !forra;
@@ -166,6 +169,26 @@ function uppdatera() {
         knapp.textContent = forra?.[i]?.traff.namn ?? "–";
         knapp.disabled = !forra || i > forra.length;
     });
+}
+
+// Firar en vinst och blinkar rött vid bust, en gång när det händer. uppdatera() körs ofta, så vi
+// måste minnas vad som redan har visats.
+function reagera({ spelare, aktiv, tur, vinnare }) {
+    const nr = spel.turer.length, fel = tur.bust || tur.forlorat;
+    const nu = vinnare !== null ? `vinst ${vinnare}` : tur.vannLeg ? `leg ${nr}` : fel ? `fel ${nr}` : "";
+    const forut = senasteLage;
+    senasteLage = nu;
+    if (nu === forut || forut === undefined || meny.oppen) return;     // undefined: sidan har just laddats
+    avbryt();
+    if (vinnare !== null) {
+        fira({ namn: spelare[vinnare].namn, text: spelare.length > 1 ? "vinner!" : "klarade det!", antal: 120, ms: 5000 }, () => {
+            if (!vakt?.pilar.length) visaSlut();        // annars visas resultatet när pilarna dras ut
+        });
+    } else if (tur.vannLeg) {
+        fira({ namn: spelare[aktiv].namn, text: "vinner leget!", antal: 40, ms: 2500 });
+    } else if (fel && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        $("panel").animate([{ backgroundColor: "#b3261e" }, {}], { duration: 450, iterations: 3 });
+    }
 }
 
 // Alla kastar en pil var mot bull. Den som är närmast börjar.
@@ -510,6 +533,7 @@ const meny = new Meny({
 });
 
 function oppnaMeny() {
+    avbryt();
     match.paus = true;              // övningskast medan man väljer ska inte hamna i spelet
     vald = null;
     if (spel) sparaSpel();
@@ -544,13 +568,14 @@ function bytSpel(nytt) {
     spel = nytt;
     match.borja(spel);
     vald = null;
+    senasteLage = "";
     status = redoText();
     sparaSpel();
 }
 
 const slut = $("slut");
 function visaSlut() {
-    if (slut.open || meny.oppen) return;
+    if (slut.open || meny.oppen || !$("firande").hidden) return;
     if (tangentbord.open) tangentbord.close();
     const r = rakna(spel);
     $("sluttitel").textContent = handelse(spel, r);
@@ -616,7 +641,7 @@ function hantera(svar, ms) {
     const nya = match.hantera(svar);
     if (svar.typ === "pilar") {
         const tid = ms ? ` på ${(ms / 1000).toFixed(1).replace(".", ",")} s` : "";
-        status = arBull(spel) ? "" : nya.some(p => p.utanfor) ? "Miss: pilen sitter utanför poängen." : nya.length
+        status = arBull(spel) ? "" : nya.length && nya.every(p => !p.traff.poang) ? "Miss: pilen sitter utanför poängen." : nya.length
             ? namn(nya).join(" och ") + tid + (nya.some(osaker) ? ". Osäker, kontrollera." : ".")
             : svar.pilar.length && pilar().length >= 3 ? "Dra ut pilarna för att börja nästa tur." : "";
     }

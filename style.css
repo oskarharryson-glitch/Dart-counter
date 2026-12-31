@@ -140,6 +140,10 @@ body {
 .spelare .liv { color: #ff6b61; font-size: 1.125rem; line-height: 1.2; white-space: nowrap; }
 .spelare .liv .borta { color: var(--kant); }
 .spelare.aktiv { flex: 1.6; border-color: var(--gron); background: var(--bakgrund); color: var(--text); }
+/* Bust, eller ett förlorat liv: rutan är röd tills nästa spelare kastar. */
+.spelare.aktiv.fel { min-width: 170px; border-color: #ff8a80; background: #b3261e; color: #fff; }
+.spelare.fel .liv { color: #fff; }
+.spelare.fel .liv .borta { color: rgb(255 255 255 / 0.4); }
 .spelare .namn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }
 .spelare .kvar { font-size: 2rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .spelare.aktiv .kvar { font-size: 3.5rem; line-height: 1; }
@@ -205,6 +209,7 @@ legend { padding: 0 0 4px; color: var(--svag); font-size: 0.875rem; }
     white-space: nowrap;
 }
 .val label input:focus-visible + span { outline: 3px solid #58d8ff; outline-offset: 2px; }
+#sluttitel { font-size: 2rem; text-align: center; overflow-wrap: anywhere; }
 #slutlista { margin: 0 0 16px; padding: 0; list-style: none; }
 #slutlista li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--kant); }
 #slutlista li:first-child { border: 0; font-weight: 600; }
@@ -246,6 +251,22 @@ button:disabled { opacity: 0.45; }
 .installningar label { flex: 1; min-width: 0; color: var(--svag); font-size: 0.875rem; }
 select { width: 100%; font-size: 1rem; }
 input[type="range"] { width: 100%; height: 48px; margin: 0; accent-color: var(--gron); }
+
+#firande {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: rgb(12 15 17 / 0.85);
+    text-align: center;
+}
+#firande p { margin: 0; font-size: min(9vw, 14vh); font-weight: 700; line-height: 1.15; white-space: nowrap; }
+#firande p:first-child { color: #ffd60a; font-weight: 800; }
+#firande i { position: absolute; top: 100%; }
 
 #meddelande {
     z-index: 2;

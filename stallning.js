@@ -10,10 +10,10 @@ const lista = namn => namn.length > 1 ? `${namn.slice(0, -1).join(", ")} och ${n
 // --- Rutorna ---
 
 export function visaStallning(element, spel, r) {
-    const nu = r.vinnare ?? r.aktiv;
+    const nu = r.vinnare ?? r.aktiv, fel = r.vinnare === null && (r.tur.bust || r.tur.forlorat);
     element.className = spel.typ;
     element.replaceChildren(...r.spelare.map((s, i) => {
-        const ruta = del("div", "spelare" + (i === nu ? " aktiv" : ""));
+        const ruta = del("div", "spelare" + (i === nu ? " aktiv" : "") + (i === nu && fel ? " fel" : ""));
         ruta.append(del("div", "namn", s.namn), ...({
             cricket: rutaCricket, klockan: rutaKlockan, killer: rutaKiller,
         }[spel.typ] ?? rutaPoang)(s, spel, r, i === nu));
@@ -25,7 +25,8 @@ export function visaStallning(element, spel, r) {
 const leg = (s, spel) => spel.leg > 1 ? [`Leg ${s.leg}`] : [];
 const extra = (...text) => del("div", "extra", text.flat().join(" · "));
 
-function rutaPoang(s, spel) {
+function rutaPoang(s, spel, { tur }, aktiv) {
+    if (aktiv && tur.bust) return [del("div", "kvar", "BUST"), extra(`Tillbaka till ${s.kvar}`)];
     return [del("div", "kvar", arX01(spel) ? s.kvar : s.poang), extra(leg(s, spel), `Snitt ${decimal(s.snitt)}`)];
 }
 

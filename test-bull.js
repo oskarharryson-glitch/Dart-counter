@@ -61,7 +61,7 @@ test("lika: bara de som var lika kastar om", () => {
 
 test("alla missar: alla kastar om", () => {
     const s = ny("A", "B");
-    s.kasta({ ...pil(200), utanfor: true }, { ...pil(0, 210), utanfor: true });
+    s.kasta(pil(200), pil(0, 210));
     assert.deepEqual([s.lage.grupp, s.lage.omkast], [[0, 1], true]);
 });
 

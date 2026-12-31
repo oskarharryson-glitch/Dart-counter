@@ -2,9 +2,9 @@
 
 Webbapp som ska räkna dartpoäng med mobilens kamera. All bildbehandling sker i mobilen.
 
-**Version 6:** en huvudmeny, två nya spel (Around the Clock och Killer) och kast närmast bull om vem
-som börjar. Sedan tidigare: 501, 301, 701, Cricket och fri träning, enkel- och dubbel-out, flera
-spelare och leg, och tangentbord för att rätta poäng.
+**Version 7:** inga falska missar från skuggor på väggen, en felaktig miss ger plats åt riktiga
+pilar, tydlig röd bust, och konfetti när någon vinner. Sedan tidigare: huvudmeny, 501, 301, 701, Cricket, Around the Clock, Killer och fri träning,
+kast närmast bull om vem som börjar, och tangentbord för att rätta poäng.
 Senare: ljud och poängtavla på annan skärm.
 
 ## Spela
@@ -23,9 +23,16 @@ Senare: ljud och poängtavla på annan skärm.
 och tryck där spetsen sitter. Förra turens pilar går också att ändra, och allt räknas om.
 Ett **?** betyder att appen är osäker: spetsen är skymd eller sitter precis vid en tråd.
 
-**Miss:** sitter en pil i den svarta kanten utanför poängen blir det en miss efter ett par sekunder.
-Syns ingen pil händer ingenting, hur länge du än väntar. En pil som studsar eller missar hela
-tavlan matar du in själv: tryck på den tomma rutan och välj **Miss**.
+**Miss:** en pil som sitter på tavlan men utanför poängen, till exempel mitt på en siffra, blir en miss.
+Appen letar bara på själva tavlan, inte på väggen runt om. Där är det för lätt att ta en skugga för en
+pil. En pil längst ut i kanten kan därför missas, precis som en pil som studsar. Då räcker det att dra
+ut pilarna: turen byts ändå. Sitter ingen av turens pilar i tavlan trycker du på **Nästa**. Vill du att
+missen ska synas i turen trycker du på den tomma rutan och väljer **Miss**.
+
+**Bust och vinst:** vid bust blir spelarens ruta röd tills nästa spelare kastar. Detsamma gäller ett
+förlorat liv i Killer. Den som vinner får namnet stort på skärmen och konfetti i fem sekunder. Tryck på
+skärmen för att hoppa över det. Resultatet visas när pilarna är utdragna. Har du slagit på
+**Minska rörelse** i mobilen visas bara texten.
 
 ## De två nya spelen
 
@@ -45,6 +52,8 @@ kastar de om. Pilarna får sitta kvar eller dras ut mellan kasten. Spelet börja
 
 - **Tavlan är facit.** Efter varje händelse jämförs pilarna som sitter i tavlan med pilarna i turen
   (`match.js`). Appen räknar alltså inte händelser, för då skulle ett enda fel följa med för alltid.
+- **Riktiga pilar går före en miss.** Har appen gissat på en miss som inte fanns, och tre pilar sedan
+  träffar, tas missen bort. En miss som du själv har matat in rörs aldrig.
 - **Skuggor och ljus hamnar i bakgrunden.** Det som är stilla länge utan att likna en pil räknas som
   en del av tavlan. Appen minns också hur tavlan såg ut när den säkert var tom, så att det går att
   komma tillbaka när skuggan försvinner.
@@ -110,6 +119,7 @@ När du laddar upp en ny version kan mobilen visa den gamla i upp till ungefär 
 | `bull.js` | Kast närmast bull: vem börjar? |
 | `meny.js` | Huvudmenyn, listan med spel och valen inför ett spel. |
 | `stallning.js` | Ritar ställningen och skriver texterna om vad som händer. |
+| `firande.js` | Visar vinnarens namn och konfetti. |
 | `app.js` | Kopplar ihop allt med skärmen, knapparna och fingret. |
 | `test.js`, `test-spel.js`, `test-match.js`, `test-bull.js` | Testar matematiken, spelreglerna, turerna och bullkasten. Kör `node --test`. |
 | `test-bilder.js` | Testar detekteringen på foton i `testbilder/`, som bara finns lokalt. |
